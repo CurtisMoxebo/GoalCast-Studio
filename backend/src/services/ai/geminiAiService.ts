@@ -430,7 +430,8 @@ Return a JSON array of objects with the exact schema:
   }
 
   /**
-   * Generate a concise one-sentence spoken reason justifying the user's selected prediction(s).
+   * Generate a concise one-sentence spoken reason explaining why the user's selected
+   * outcome is possible based on both teams' recent game statistics.
    */
   async generatePredictionReason(input: PredictionReasonInput): Promise<string> {
     const ai = this.getClient();
@@ -443,14 +444,15 @@ You are a sharp football analyst writing a single short spoken reason for a shor
 
 Match: ${input.homeTeam} vs ${input.awayTeam}
 Competition: ${input.competition || 'Football Match'}
-Selected Pick: ${picksSummary}
+Selected Outcome: ${picksSummary}
 
-Write ONE short, punchy, natural-sounding sentence (10 to 20 words max) explaining WHY this pick makes sense based on team form, attacking/defensive strength, or head-to-head trends.
+Give a strong, realistic reason why "${picksSummary}" is possible based on both teams' recent game statistics (such as recent wins/unbeaten form, goals scored and conceded, clean sheets, BTTS/Over-Under goal trends, or corner averages).
 
 CRITICAL RULES:
+- Keep it to ONE short, punchy, natural-sounding sentence (12 to 24 words max) referencing statistics from both teams' recent games.
 - Your sentence will be spoken right after "We expect ${picksSummary} because ...".
 - Therefore, DO NOT start your sentence with "Because", "We expect", or repeat the pick name.
-- Start directly with the reason clause (e.g., "${input.homeTeam} have scored in five straight home matches while ${input.awayTeam} struggle defensively on the road.").
+- Start directly with the reason clause (e.g., "${input.homeTeam} have scored in four of their last five matches while ${input.awayTeam} have conceded in each of their last five.").
 - Return ONLY a JSON object: { "reason": "..." }
 `;
 
@@ -460,7 +462,7 @@ CRITICAL RULES:
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
-          temperature: 0.35
+          temperature: 0.3
         }
       });
 
