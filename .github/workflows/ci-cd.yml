@@ -173,25 +173,38 @@ jobs:
             New-Item -ItemType Directory -Force -Path "resources" | Out-Null
           }
           Write-Host "Ensuring WSL2 Docker daemon is running..."
-          wsl -u root systemctl start docker
-          $wslIp = (wsl hostname -I).Trim().Split(' ')[0]
-          if ($wslIp) {
-            $env:DOCKER_HOST = "tcp://$($wslIp):2375"
-            Write-Host "Using live WSL2 Docker host: $env:DOCKER_HOST"
+          $ErrorActionPreference = 'SilentlyContinue'
+          wsl -u root systemctl start docker 2>&1 | Out-Null
+          $rawWslOut = ((wsl hostname -I 2>&1) -join ' ') -replace "`0", ''
+          $candidateHosts = @()
+          if ($rawWslOut -match '\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b') {
+            $candidateHosts += "tcp://$($Matches[1]):2375"
           }
+          if ($env:DOCKER_HOST -and ($candidateHosts -notcontains $env:DOCKER_HOST)) {
+            $candidateHosts += $env:DOCKER_HOST
+          }
+          if ($candidateHosts -notcontains "tcp://127.0.0.1:2375") {
+            $candidateHosts += "tcp://127.0.0.1:2375"
+          }
+          Write-Host "Candidate Docker hosts: $($candidateHosts -join ', ')"
           $dockerReady = $false
-          for ($i = 0; $i -lt 20; $i++) {
-            $ErrorActionPreference = 'SilentlyContinue'
-            docker info > $null 2>&1
-            if ($LASTEXITCODE -eq 0) {
-              $dockerReady = $true
-              break
+          for ($i = 0; $i -lt 15; $i++) {
+            foreach ($h in $candidateHosts) {
+              $env:DOCKER_HOST = $h
+              docker info > $null 2>&1
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "Connected to Docker daemon at $h"
+                $dockerReady = $true
+                break
+              }
             }
-            Write-Host "Waiting for Docker daemon at $env:DOCKER_HOST ($($i + 1)/20)..."
+            if ($dockerReady) { break }
+            Write-Host "Waiting for Docker daemon ($($i + 1)/15)..."
             Start-Sleep -Seconds 2
           }
           if (-not $dockerReady) {
-            Write-Error "Docker daemon did not become ready at $env:DOCKER_HOST"
+            Write-Host "WSL hostname -I output: $rawWslOut"
+            Write-Error "Docker daemon did not become ready on any candidate host ($($candidateHosts -join ', '))"
             exit 1
           }
           Write-Host "Deploying Docker containers..."
