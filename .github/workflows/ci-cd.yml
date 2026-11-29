@@ -219,7 +219,7 @@ jobs:
           $retry = 0
           while ($retry -lt 15) {
             $ErrorActionPreference = 'SilentlyContinue'
-            docker compose exec -T backend npx prisma db push --skip-generate
+            docker compose exec -T backend npx prisma db push --skip-generate --accept-data-loss
             if ($LASTEXITCODE -eq 0) {
               Write-Host "Database schema synced successfully!"
               break
