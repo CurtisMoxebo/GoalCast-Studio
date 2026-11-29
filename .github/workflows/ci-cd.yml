@@ -172,9 +172,35 @@ jobs:
           } elseif (-not (Test-Path "resources")) {
             New-Item -ItemType Directory -Force -Path "resources" | Out-Null
           }
+          Write-Host "Ensuring WSL2 Docker daemon is running..."
+          wsl -u root systemctl start docker
+          $wslIp = (wsl hostname -I).Trim().Split(' ')[0]
+          if ($wslIp) {
+            $env:DOCKER_HOST = "tcp://$($wslIp):2375"
+            Write-Host "Using live WSL2 Docker host: $env:DOCKER_HOST"
+          }
+          $dockerReady = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            $ErrorActionPreference = 'SilentlyContinue'
+            docker info > $null 2>&1
+            if ($LASTEXITCODE -eq 0) {
+              $dockerReady = $true
+              break
+            }
+            Write-Host "Waiting for Docker daemon at $env:DOCKER_HOST ($($i + 1)/20)..."
+            Start-Sleep -Seconds 2
+          }
+          if (-not $dockerReady) {
+            Write-Error "Docker daemon did not become ready at $env:DOCKER_HOST"
+            exit 1
+          }
           Write-Host "Deploying Docker containers..."
           docker compose down --remove-orphans
           docker compose up -d --build
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "docker compose up failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
           Write-Host "Waiting for database to initialize and syncing schema..."
           Start-Sleep -Seconds 10
           $retry = 0
