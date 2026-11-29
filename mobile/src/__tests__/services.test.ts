@@ -11,6 +11,11 @@ import {
 import { MobileApiService } from '../services/api';
 import { sessionStore } from '../services/sessionStore';
 import {
+  DraftStorageService,
+  DraftStorageAdapter,
+  filterDraftByFutureGameDate
+} from '../services/draftStorage';
+import {
   DEFAULT_THUMBNAIL_TIMESTAMP,
   DEFAULT_THUMBNAIL_TIME_STR,
   DEFAULT_SELECTED_SOCIAL_PLATFORMS,
@@ -443,5 +448,108 @@ test('Mobile Regression: SessionStore preserves exact user selection order even 
 
   sessionStore.clearAll();
   assert.deepEqual(sessionStore.getSelectionOrder(), []);
+});
+
+test('Mobile Draft Persistence: DraftStorageService saves, restores across restart, and clears on accept/cancel', async () => {
+  let storedJson: string | null = null;
+  const mockAdapter: DraftStorageAdapter = {
+    async read() {
+      return storedJson;
+    },
+    async write(content: string) {
+      storedJson = content;
+    },
+    async remove() {
+      storedJson = null;
+    }
+  };
+
+  const storage = new DraftStorageService(mockAdapter);
+
+  // Initially empty
+  assert.equal(await storage.loadDraft(), null);
+
+  // Save selections, order, reasons, and video settings midway through the app
+  await storage.saveDraft({
+    selectedDate: '2026-11-29',
+    gameSelections: {
+      '704530': [{ code: '1', label: 'Home Win', category: 'RESULT', spokenText: 'Arsenal to win' }],
+      '704501': [{ code: 'BTTS_YES', label: 'Both Teams to Score - Yes', category: 'GOALS', spokenText: 'Both teams to score' }]
+    },
+    selectionOrder: ['704530', '704501'],
+    gameReasons: {
+      '704530': 'Arsenal have won five straight home matches'
+    },
+    videoSettings: {
+      backgroundVideo: 'background_video_2.mp4',
+      backgroundAudio: 'background_track_1.mp3',
+      voiceActor: 'adam',
+      customIntroSpeech: 'Big weekend ahead!',
+      thumbnailTimestamp: 8,
+      description: 'My custom caption #football',
+      descriptionTargetDate: '2026-11-29',
+      isScheduled: false,
+      scheduledDateIso: '2026-11-29T19:00:00.000Z'
+    }
+  });
+
+  // Simulate app restart with a fresh DraftStorageService reading from the same device file
+  const reopenedStorage = new DraftStorageService(mockAdapter);
+  const restored = await reopenedStorage.loadDraft();
+  assert.ok(restored);
+  assert.equal(restored.selectedDate, '2026-11-29');
+  assert.deepEqual(restored.selectionOrder, ['704530', '704501']);
+  assert.equal(restored.gameReasons['704530'], 'Arsenal have won five straight home matches');
+  assert.equal(restored.videoSettings?.voiceActor, 'adam');
+  assert.equal(restored.videoSettings?.backgroundVideo, 'background_video_2.mp4');
+  assert.equal(restored.videoSettings?.customIntroSpeech, 'Big weekend ahead!');
+  assert.equal(restored.videoSettings?.thumbnailTimestamp, 8);
+  assert.equal(restored.videoSettings?.isScheduled, false);
+
+  // Simulate video accepted or cancelled -> clearDraft discards everything
+  await reopenedStorage.clearDraft();
+  assert.equal(await reopenedStorage.loadDraft(), null);
+});
+
+test('Mobile Draft Persistence: filterDraftByFutureGameDate drops predictions and reasons for games with date <= today (date-only)', () => {
+  const today = '2026-11-28';
+
+  const filtered = filterDraftByFutureGameDate(
+    {
+      selectedDate: '2026-11-28',
+      gameSelections: {
+        past_game: [{ code: '1', label: 'Home Win', category: 'RESULT' }],
+        today_game: [{ code: 'X', label: 'Draw', category: 'RESULT' }],
+        future_game: [{ code: 'BTTS_YES', label: 'Both Teams to Score - Yes', category: 'GOALS' }]
+      },
+      selectionOrder: ['past_game', 'today_game', 'future_game'],
+      gameReasons: {
+        past_game: 'Past reason should not load',
+        today_game: 'Same-day reason should not load even with late kickoff',
+        future_game: 'Future reason should be kept'
+      },
+      gameDates: {
+        past_game: '2026-11-27',
+        today_game: '2026-11-28',
+        future_game: '2026-11-29'
+      },
+      updatedAt: '2026-11-27T20:00:00.000Z'
+    },
+    today
+  );
+
+  // selectedDate <= today is cleared
+  assert.equal(filtered.selectedDate, null);
+
+  // Past and same-day games are excluded from selections, reasons, and order
+  assert.equal(filtered.gameSelections['past_game'], undefined);
+  assert.equal(filtered.gameSelections['today_game'], undefined);
+  assert.equal(filtered.gameReasons['past_game'], undefined);
+  assert.equal(filtered.gameReasons['today_game'], undefined);
+
+  // Strictly future game (> today) is preserved
+  assert.equal(filtered.gameSelections['future_game']?.length, 1);
+  assert.equal(filtered.gameReasons['future_game'], 'Future reason should be kept');
+  assert.deepEqual(filtered.selectionOrder, ['future_game']);
 });
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -29,6 +29,7 @@ import {
   DEFAULT_SCHEDULE_MINUTE
 } from '../constants/config';
 import { mobileApi } from '../services/api';
+import { PersistedVideoSettings } from '../services/draftStorage';
 import { MediaAsset, VoiceOption, VideoSettings } from '../types';
 import { formatOrdinalDate } from '../utils/dateUtils';
 import { triggerHaptic } from '../utils/haptics';
@@ -39,6 +40,8 @@ interface VideoSettingsWizardProps {
   availableVideos: MediaAsset[];
   availableAudio: MediaAsset[];
   availableVoices: VoiceOption[];
+  initialSettings?: PersistedVideoSettings | null;
+  onSettingsChange?: (settings: PersistedVideoSettings) => void;
   onBack: () => void;
   onPreview: (settings: VideoSettings) => void;
   isLoading: boolean;
@@ -268,6 +271,8 @@ export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
   availableVideos,
   availableAudio,
   availableVoices,
+  initialSettings,
+  onSettingsChange,
   onBack,
   onPreview,
   isLoading
@@ -278,22 +283,42 @@ export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
   const defaultDesc = `Football predictions for ${formattedDate} ⚽🔥\n#football #soccer #predictions #fyp`;
 
   const [selectedVideo, setSelectedVideo] = useState(
-    availableVideos[0]?.filename || DEFAULT_BACKGROUND_VIDEO
+    initialSettings?.backgroundVideo || availableVideos[0]?.filename || DEFAULT_BACKGROUND_VIDEO
   );
   const [selectedAudio, setSelectedAudio] = useState(
-    availableAudio[0]?.filename || DEFAULT_BACKGROUND_AUDIO
+    initialSettings?.backgroundAudio || availableAudio[0]?.filename || DEFAULT_BACKGROUND_AUDIO
   );
-  const [selectedVoice, setSelectedVoice] = useState(DEFAULT_VOICE_ACTOR);
-  const [customIntroSpeech, setCustomIntroSpeech] = useState('');
-  const [thumbnailSeconds, setThumbnailSeconds] = useState(DEFAULT_THUMBNAIL_TIMESTAMP);
-  const [description, setDescription] = useState(defaultDesc);
+  const [selectedVoice, setSelectedVoice] = useState(
+    initialSettings?.voiceActor || DEFAULT_VOICE_ACTOR
+  );
+  const [customIntroSpeech, setCustomIntroSpeech] = useState(
+    initialSettings?.customIntroSpeech ?? ''
+  );
+  const [thumbnailSeconds, setThumbnailSeconds] = useState(
+    typeof initialSettings?.thumbnailTimestamp === 'number'
+      ? initialSettings.thumbnailTimestamp
+      : DEFAULT_THUMBNAIL_TIMESTAMP
+  );
+  const [description, setDescription] = useState(() => {
+    if (
+      initialSettings?.description &&
+      (!initialSettings.descriptionTargetDate || initialSettings.descriptionTargetDate === targetDate)
+    ) {
+      return initialSettings.description;
+    }
+    return defaultDesc;
+  });
   const [activePicker, setActivePicker] = useState<'video' | 'audio' | 'voice' | null>(null);
   const [pickerSearch, setPickerSearch] = useState('');
   const [previewingVideo, setPreviewingVideo] = useState<(MediaAsset & { localUri?: string }) | null>(null);
   const [previewingAudio, setPreviewingAudio] = useState<(MediaAsset & { localUri?: string }) | null>(null);
   const [previewingVoice, setPreviewingVoice] = useState<VoiceOption | null>(null);
-  const [customVideo, setCustomVideo] = useState<{ uri: string; name: string; uploadedToken?: string } | null>(null);
-  const [customAudio, setCustomAudio] = useState<{ uri: string; name: string; uploadedToken?: string } | null>(null);
+  const [customVideo, setCustomVideo] = useState<{ uri: string; name: string; uploadedToken?: string } | null>(
+    initialSettings?.customVideo ?? null
+  );
+  const [customAudio, setCustomAudio] = useState<{ uri: string; name: string; uploadedToken?: string } | null>(
+    initialSettings?.customAudio ?? null
+  );
   const [isUploadingCustom, setIsUploadingCustom] = useState(false);
 
   const selectedVideoAsset = useMemo(
@@ -351,10 +376,50 @@ export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
   }, [activePicker, availableVideos, availableAudio, availableVoices, pickerSearch]);
 
   // Option to schedule the post or create it instantly
-  const [isScheduled, setIsScheduled] = useState<boolean>(true);
+  const [isScheduled, setIsScheduled] = useState<boolean>(
+    typeof initialSettings?.isScheduled === 'boolean' ? initialSettings.isScheduled : true
+  );
 
   // Scheduled Post Time: Defaults to 19:00 (Today if > 30m before 19:00, or Tomorrow)
-  const [scheduledDate, setScheduledDate] = useState<Date>(() => getDefaultScheduledDate());
+  const [scheduledDate, setScheduledDate] = useState<Date>(() => {
+    if (initialSettings?.scheduledDateIso) {
+      const parsed = new Date(initialSettings.scheduledDateIso);
+      if (!isNaN(parsed.getTime())) {
+        return parsed;
+      }
+    }
+    return getDefaultScheduledDate();
+  });
+
+  // Persist video settings draft back to parent whenever any setting changes
+  useEffect(() => {
+    onSettingsChange?.({
+      backgroundVideo: selectedVideo,
+      backgroundAudio: selectedAudio,
+      voiceActor: selectedVoice,
+      customIntroSpeech,
+      thumbnailTimestamp: thumbnailSeconds,
+      description,
+      descriptionTargetDate: targetDate,
+      isScheduled,
+      scheduledDateIso: scheduledDate.toISOString(),
+      customVideo,
+      customAudio
+    });
+  }, [
+    selectedVideo,
+    selectedAudio,
+    selectedVoice,
+    customIntroSpeech,
+    thumbnailSeconds,
+    description,
+    targetDate,
+    isScheduled,
+    scheduledDate,
+    customVideo,
+    customAudio,
+    onSettingsChange
+  ]);
 
   // Strict Validation: Must be strictly at least 30 minutes in the future if scheduled
   const diffMinutes = useMemo(() => {

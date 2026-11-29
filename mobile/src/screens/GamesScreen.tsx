@@ -21,6 +21,12 @@ import { UpcomingGame, PredictionSelection, BettingOption, MediaAsset, VoiceOpti
 import { mobileApi } from '../services/api';
 import { sessionStore } from '../services/sessionStore';
 import {
+  draftStorage,
+  PersistedVideoSettings,
+  extractDateOnly,
+  filterDraftByFutureGameDate
+} from '../services/draftStorage';
+import {
   getUserTimezone,
   getTomorrowDateString,
   formatNavDisplayDate,
@@ -72,7 +78,49 @@ export const GamesScreen: React.FC = () => {
     return sessionStore.getReasons();
   });
 
-  // Sync selected date, selections, selection order & reasons to sessionStore
+  // Per-game date map (YYYY-MM-DD, date-only) so expired games (<= today) are never restored
+  const [gameDates, setGameDates] = useState<Record<string, string>>(() => {
+    return sessionStore.getGameDates();
+  });
+
+  // Persisted video settings draft (restored from session store / device disk)
+  const [videoSettingsDraft, setVideoSettingsDraft] = useState<PersistedVideoSettings | null>(() => {
+    return sessionStore.getVideoSettingsDraft();
+  });
+
+  // Guard so we never overwrite disk draft before hydration completes on app startup
+  const [isDraftHydrated, setIsDraftHydrated] = useState(false);
+
+  // Hydrate saved draft from device storage on app startup, dropping any game whose date <= today
+  useEffect(() => {
+    let isMounted = true;
+    (async () => {
+      const saved = await draftStorage.loadDraft();
+      if (!isMounted) return;
+
+      if (saved) {
+        const filtered = filterDraftByFutureGameDate(saved);
+        if (filtered.selectedDate) {
+          setSelectedDate(filtered.selectedDate);
+        }
+        setGameSelections(filtered.gameSelections);
+        setSelectionOrder(filtered.selectionOrder);
+        setGameReasons(filtered.gameReasons);
+        setGameDates(filtered.gameDates || {});
+        if (filtered.videoSettings) {
+          setVideoSettingsDraft(filtered.videoSettings);
+        }
+      }
+
+      setIsDraftHydrated(true);
+    })();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Sync selected date, selections, selection order, reasons, gameDates & video settings to sessionStore
   useEffect(() => {
     sessionStore.setSelectedDate(selectedDate);
   }, [selectedDate]);
@@ -88,6 +136,36 @@ export const GamesScreen: React.FC = () => {
   useEffect(() => {
     sessionStore.setReasons(gameReasons);
   }, [gameReasons]);
+
+  useEffect(() => {
+    sessionStore.setGameDates(gameDates);
+  }, [gameDates]);
+
+  useEffect(() => {
+    sessionStore.setVideoSettingsDraft(videoSettingsDraft);
+  }, [videoSettingsDraft]);
+
+  // Persist all user selections & video settings to device storage on every change
+  useEffect(() => {
+    if (!isDraftHydrated) return;
+
+    const hasSelections = Object.values(gameSelections).some((list) => list && list.length > 0);
+    const hasReasons = Object.values(gameReasons).some((r) => Boolean(r && r.trim()));
+    const hasVideoSettings = videoSettingsDraft !== null;
+
+    if (hasSelections || hasReasons || hasVideoSettings) {
+      draftStorage.saveDraft({
+        selectedDate,
+        gameSelections,
+        selectionOrder,
+        gameReasons,
+        gameDates,
+        videoSettings: videoSettingsDraft
+      });
+    } else {
+      draftStorage.clearDraft();
+    }
+  }, [isDraftHydrated, selectedDate, gameSelections, selectionOrder, gameReasons, gameDates, videoSettingsDraft]);
 
   // Filter to show only games with predictions
   const [showOnlyPredicted, setShowOnlyPredicted] = useState(false);
@@ -316,6 +394,15 @@ export const GamesScreen: React.FC = () => {
       }
 
       setGameSelections(updatedMap);
+      setGameDates((prev) => {
+        const next = { ...prev };
+        for (const match of matchesToPredict) {
+          if (predictedIds.has(match.id)) {
+            next[match.id] = extractDateOnly(match.kickoffTime) || selectedDate;
+          }
+        }
+        return next;
+      });
       setSelectionOrder((prev) => {
         const next = [...prev];
         for (const id of selectedGameIdsForAi) {
@@ -343,6 +430,11 @@ export const GamesScreen: React.FC = () => {
     });
     if (remaining.length === 0) {
       setSelectionOrder((prev) => prev.filter((id) => id !== gameId));
+      setGameDates((prev) => {
+        const next = { ...prev };
+        delete next[gameId];
+        return next;
+      });
       if (gameReasons[gameId]) {
         const nextReasons = { ...gameReasons };
         delete nextReasons[gameId];
@@ -354,9 +446,19 @@ export const GamesScreen: React.FC = () => {
   const handleConfirmModalSelections = (selections: PredictionSelection[]) => {
     if (!activeGameForPicker) return;
     const gameId = activeGameForPicker.id;
+    const gameDate = extractDateOnly(activeGameForPicker.kickoffTime) || selectedDate;
     setGameSelections({
       ...gameSelections,
       [gameId]: selections
+    });
+    setGameDates((prev) => {
+      const next = { ...prev };
+      if (selections.length > 0) {
+        next[gameId] = gameDate;
+      } else {
+        delete next[gameId];
+      }
+      return next;
     });
     setSelectionOrder((prev) => {
       if (selections.length > 0) {
@@ -431,6 +533,16 @@ export const GamesScreen: React.FC = () => {
     }
   };
 
+  const handleDiscardDraft = () => {
+    setGameSelections({});
+    setSelectionOrder([]);
+    setGameReasons({});
+    setGameDates({});
+    setVideoSettingsDraft(null);
+    sessionStore.clearDraftSelections();
+    draftStorage.clearDraft();
+  };
+
   if (isWizardActive) {
     return (
       <View style={styles.screen}>
@@ -440,6 +552,8 @@ export const GamesScreen: React.FC = () => {
           availableVideos={availableVideos}
           availableAudio={availableAudio}
           availableVoices={availableVoices}
+          initialSettings={videoSettingsDraft}
+          onSettingsChange={setVideoSettingsDraft}
           onBack={() => setIsWizardActive(false)}
           onPreview={handleStartGeneration}
           isLoading={isPreviewLoading}
@@ -454,11 +568,13 @@ export const GamesScreen: React.FC = () => {
           scheduledPostTime={previewScheduledTime}
           onModify={() => setIsPreviewModalVisible(false)}
           onCancelled={() => {
+            handleDiscardDraft();
             setIsPreviewModalVisible(false);
             setIsWizardActive(false);
           }}
           onAccepted={() => {
-            // Keep preview modal open so user can share
+            // Discard persisted selections & video settings once accepted; keep modal open for sharing
+            handleDiscardDraft();
           }}
         />
       </View>

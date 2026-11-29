@@ -1,4 +1,5 @@
 import { UpcomingGame, HistoryItem, PredictionSelection } from '../types';
+import type { PersistedVideoSettings } from './draftStorage';
 
 /**
  * In-memory session store that persists data in the device during the current app session.
@@ -11,6 +12,8 @@ export class SessionStore {
   private gameSelections: Record<string, PredictionSelection[]> = {};
   private selectionOrder: string[] = [];
   private gameReasons: Record<string, string> = {};
+  private gameDates: Record<string, string> = {};
+  private videoSettingsDraft: PersistedVideoSettings | null = null;
   private selectedDate: string | null = null;
 
   // --- Games by Date ---
@@ -83,6 +86,33 @@ export class SessionStore {
     this.gameReasons = reasons;
   }
 
+  // --- Game Dates (YYYY-MM-DD per gameId) ---
+  getGameDates(): Record<string, string> {
+    return this.gameDates;
+  }
+
+  setGameDates(dates: Record<string, string>): void {
+    this.gameDates = dates;
+  }
+
+  // --- Video Settings Draft ---
+  getVideoSettingsDraft(): PersistedVideoSettings | null {
+    return this.videoSettingsDraft;
+  }
+
+  setVideoSettingsDraft(settings: PersistedVideoSettings | null): void {
+    this.videoSettingsDraft = settings;
+  }
+
+  // --- Clear Draft Selections (on video Accept / Cancel) ---
+  clearDraftSelections(): void {
+    this.gameSelections = {};
+    this.selectionOrder = [];
+    this.gameReasons = {};
+    this.gameDates = {};
+    this.videoSettingsDraft = null;
+  }
+
   // --- Current Selected Date ---
   getSelectedDate(): string | null {
     return this.selectedDate;
@@ -99,6 +129,8 @@ export class SessionStore {
     this.gameSelections = {};
     this.selectionOrder = [];
     this.gameReasons = {};
+    this.gameDates = {};
+    this.videoSettingsDraft = null;
     this.selectedDate = null;
   }
 }
