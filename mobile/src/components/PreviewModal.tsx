@@ -9,7 +9,8 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
-  Linking
+  Linking,
+  ScrollView
 } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,6 +21,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
 import { sessionStore } from '../services/sessionStore';
+import { computeVideoPipelineStages } from '../utils/videoPipelineUtils';
 import {
   shareToSocialMedia,
   sharePredictionVideo,
@@ -118,6 +120,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 }) => {
   const [progressPercent, setProgressPercent] = useState(5);
   const [progressMessage, setProgressMessage] = useState('Initiating video rendering...');
+  const [isDownloadingVideo, setIsDownloadingVideo] = useState(false);
   const [isRendering, setIsRendering] = useState(true);
   const [localVideoUri, setLocalVideoUri] = useState<string | null>(null);
   const [isAccepted, setIsAccepted] = useState(false);
@@ -163,6 +166,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     if (!visible || !jobId) return;
 
     setIsRendering(true);
+    setIsDownloadingVideo(false);
+    setProgressPercent(5);
+    setProgressMessage('Initializing render workspace...');
     setIsAccepted(false);
     setLocalVideoUri(null);
 
@@ -179,6 +185,8 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 
         if (job.status === 'COMPLETED') {
           clearInterval(pollInterval);
+          setProgressPercent(100);
+          setIsDownloadingVideo(true);
           setProgressMessage('Downloading video to device storage...');
 
           // Save video directly to user's device storage under groupId and jobId
@@ -575,14 +583,122 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 
         {/* Content Area */}
         {isRendering ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={THEME.colors.primary} />
-            <Text style={styles.progressPercent}>{progressPercent}%</Text>
-            <Text style={styles.progressMessage}>{progressMessage}</Text>
-            <View style={styles.progressBarTrack}>
-              <View style={[styles.progressBarFill, { width: `${progressPercent}%` }]} />
+          <ScrollView
+            style={styles.renderPipelineScroll}
+            contentContainerStyle={styles.renderPipelineContainer}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Top Progress Summary Card */}
+            <View style={styles.renderSummaryCard}>
+              <View style={styles.renderSummaryTopRow}>
+                <View style={styles.renderSummaryTitleRow}>
+                  <Ionicons name="videocam" size={20} color={THEME.colors.primary} style={{ marginRight: 8 }} />
+                  <Text style={styles.renderSummaryTitle}>Video Render Pipeline</Text>
+                </View>
+                <View style={styles.renderPercentBadge}>
+                  <Text style={styles.renderPercentBadgeText}>{progressPercent}%</Text>
+                </View>
+              </View>
+
+              <View style={styles.progressBarTrack}>
+                <View style={[styles.progressBarFill, { width: `${Math.max(4, progressPercent)}%` }]} />
+              </View>
+
+              <Text style={styles.renderLiveStatusText} numberOfLines={2}>
+                {progressMessage}
+              </Text>
             </View>
-          </View>
+
+            {/* Step-by-Step Progressive Pipeline */}
+            <View style={styles.renderStagesCard}>
+              {computeVideoPipelineStages(progressPercent, isDownloadingVideo, progressMessage).map(
+                (stage, idx, allStages) => {
+                  const isDone = stage.status === 'COMPLETED';
+                  const isActive = stage.status === 'IN_PROGRESS';
+                  const isLast = idx === allStages.length - 1;
+
+                  return (
+                    <View key={stage.id} style={styles.renderStageRow}>
+                      {/* Left Timeline Column: Node + Connector Line */}
+                      <View style={styles.renderTimelineCol}>
+                        <View
+                          style={[
+                            styles.renderNodeCircle,
+                            isDone && styles.renderNodeDone,
+                            isActive && styles.renderNodeActive
+                          ]}
+                        >
+                          {isDone ? (
+                            <Ionicons name="checkmark" size={16} color="#020617" />
+                          ) : isActive ? (
+                            <ActivityIndicator size="small" color={THEME.colors.primary} />
+                          ) : (
+                            <Ionicons name={stage.icon as any} size={15} color="#64748b" />
+                          )}
+                        </View>
+                        {!isLast && (
+                          <View
+                            style={[
+                              styles.renderConnectorLine,
+                              isDone && styles.renderConnectorLineDone,
+                              isActive && styles.renderConnectorLineActive
+                            ]}
+                          />
+                        )}
+                      </View>
+
+                      {/* Right Stage Details */}
+                      <View
+                        style={[
+                          styles.renderStageContent,
+                          isActive && styles.renderStageContentActive,
+                          !isLast && styles.renderStageContentSpacing
+                        ]}
+                      >
+                        <View style={styles.renderStageHeaderRow}>
+                          <Text
+                            style={[
+                              styles.renderStageTitle,
+                              isDone && styles.renderStageTitleDone,
+                              isActive && styles.renderStageTitleActive
+                            ]}
+                          >
+                            {stage.title}
+                          </Text>
+                          <View
+                            style={[
+                              styles.renderStagePill,
+                              isDone && styles.renderStagePillDone,
+                              isActive && styles.renderStagePillActive
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.renderStagePillText,
+                                isDone && styles.renderStagePillTextDone,
+                                isActive && styles.renderStagePillTextActive
+                              ]}
+                            >
+                              {isDone ? 'Done' : isActive ? 'Running' : 'Queued'}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text
+                          style={[
+                            styles.renderStageDetail,
+                            isActive && styles.renderStageDetailActive
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {stage.detailText}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                }
+              )}
+            </View>
+          </ScrollView>
         ) : localVideoUri ? (
           <View style={styles.playerContainer}>
             {/* Video Player */}
@@ -949,16 +1065,177 @@ const styles = StyleSheet.create({
   },
   progressBarTrack: {
     width: '100%',
-    height: 10,
+    height: 8,
     backgroundColor: '#1e293b',
-    borderRadius: 5,
-    marginTop: 24,
+    borderRadius: 4,
+    marginTop: 12,
     overflow: 'hidden'
   },
   progressBarFill: {
     height: '100%',
     backgroundColor: THEME.colors.primary,
-    borderRadius: 5
+    borderRadius: 4
+  },
+  renderPipelineScroll: {
+    flex: 1
+  },
+  renderPipelineContainer: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 28,
+    gap: 14
+  },
+  renderSummaryCard: {
+    backgroundColor: THEME.colors.cardBackground,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: THEME.colors.cardBorder
+  },
+  renderSummaryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  renderSummaryTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+  renderSummaryTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  renderPercentBadge: {
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.45)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12
+  },
+  renderPercentBadgeText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: THEME.colors.primary
+  },
+  renderLiveStatusText: {
+    marginTop: 10,
+    fontSize: 13,
+    color: THEME.colors.textSecondary,
+    lineHeight: 18
+  },
+  renderStagesCard: {
+    backgroundColor: THEME.colors.cardBackground,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: THEME.colors.cardBorder
+  },
+  renderStageRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch'
+  },
+  renderTimelineCol: {
+    width: 34,
+    alignItems: 'center',
+    marginRight: 12
+  },
+  renderNodeCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#0f172a',
+    borderWidth: 1.5,
+    borderColor: '#334155',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  renderNodeDone: {
+    backgroundColor: '#10b981',
+    borderColor: '#10b981'
+  },
+  renderNodeActive: {
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    borderColor: THEME.colors.primary
+  },
+  renderConnectorLine: {
+    width: 2,
+    flex: 1,
+    minHeight: 20,
+    backgroundColor: '#1e293b',
+    marginVertical: 4
+  },
+  renderConnectorLineDone: {
+    backgroundColor: '#10b981'
+  },
+  renderConnectorLineActive: {
+    backgroundColor: 'rgba(56, 189, 248, 0.45)'
+  },
+  renderStageContent: {
+    flex: 1,
+    borderRadius: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 10
+  },
+  renderStageContentActive: {
+    backgroundColor: 'rgba(56, 189, 248, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.35)'
+  },
+  renderStageContentSpacing: {
+    marginBottom: 10
+  },
+  renderStageHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  renderStageTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#64748b',
+    flex: 1
+  },
+  renderStageTitleDone: {
+    color: '#d1fae5'
+  },
+  renderStageTitleActive: {
+    color: THEME.colors.textPrimary,
+    fontWeight: '700'
+  },
+  renderStagePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+    backgroundColor: '#1e293b'
+  },
+  renderStagePillDone: {
+    backgroundColor: 'rgba(16, 185, 129, 0.18)'
+  },
+  renderStagePillActive: {
+    backgroundColor: 'rgba(56, 189, 248, 0.18)'
+  },
+  renderStagePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748b'
+  },
+  renderStagePillTextDone: {
+    color: '#34d399'
+  },
+  renderStagePillTextActive: {
+    color: THEME.colors.primary
+  },
+  renderStageDetail: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 3,
+    lineHeight: 16
+  },
+  renderStageDetailActive: {
+    color: '#cbd5e1'
   },
   playerContainer: {
     flex: 1,

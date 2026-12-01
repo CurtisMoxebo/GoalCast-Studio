@@ -15,6 +15,7 @@ import {
   DraftStorageAdapter,
   filterDraftByFutureGameDate
 } from '../services/draftStorage';
+import { computeVideoPipelineStages } from '../utils/videoPipelineUtils';
 import {
   DEFAULT_THUMBNAIL_TIMESTAMP,
   DEFAULT_THUMBNAIL_TIME_STR,
@@ -551,5 +552,29 @@ test('Mobile Draft Persistence: filterDraftByFutureGameDate drops predictions an
   assert.equal(filtered.gameSelections['future_game']?.length, 1);
   assert.equal(filtered.gameReasons['future_game'], 'Future reason should be kept');
   assert.deepEqual(filtered.selectionOrder, ['future_game']);
+});
+
+test('Mobile Video Pipeline: computeVideoPipelineStages advances stages progressively from 5% to download', () => {
+  // Early workspace stage (5%)
+  const at5 = computeVideoPipelineStages(5, false, 'Initializing temporary render workspace');
+  assert.equal(at5.length, 7);
+  assert.equal(at5[0].status, 'IN_PROGRESS');
+  assert.equal(at5[1].status, 'PENDING');
+
+  // Mid-pipeline audio mixing stage (70%)
+  const at70 = computeVideoPipelineStages(70, false, 'Mixing voice track, sound effects, and background beat');
+  assert.equal(at70[0].status, 'COMPLETED');
+  assert.equal(at70[1].status, 'COMPLETED');
+  assert.equal(at70[2].status, 'COMPLETED');
+  assert.equal(at70[3].status, 'COMPLETED');
+  assert.equal(at70[4].status, 'IN_PROGRESS');
+  assert.equal(at70[4].detailText, 'Mixing voice track, sound effects, and background beat');
+  assert.equal(at70[5].status, 'PENDING');
+  assert.equal(at70[6].status, 'PENDING');
+
+  // Device download stage (100% + downloading)
+  const atDownload = computeVideoPipelineStages(100, true, 'Downloading video to device storage...');
+  assert.equal(atDownload.slice(0, 6).every((s) => s.status === 'COMPLETED'), true);
+  assert.equal(atDownload[6].status, 'IN_PROGRESS');
 });
 
