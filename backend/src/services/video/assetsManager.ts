@@ -17,7 +17,7 @@ export const RESOURCE_SUBDIRS = {
   voicePreviews: 'voice_previews'
 } as const;
 
-const EFFECT_FILENAMES = new Set(['swoosh.mp3', 'celebration.mp3', 'confetti_splash.mp4']);
+const EFFECT_FILENAMES = new Set(['swoosh.mp3', 'celebration.mp3', 'ding.mp3', 'confetti_splash.mp4']);
 
 export class AssetsManager {
   private resourcesDir: string;
@@ -209,10 +209,11 @@ export class AssetsManager {
       }));
   }
 
-  getSoundEffects(): { swoosh: string; celebration: string } {
+  getSoundEffects(): { swoosh: string; celebration: string; ding: string } {
     return {
       swoosh: this.getAssetPath('swoosh.mp3'),
-      celebration: this.getAssetPath('celebration.mp3')
+      celebration: this.getAssetPath('celebration.mp3'),
+      ding: this.getAssetPath('ding.mp3')
     };
   }
 }

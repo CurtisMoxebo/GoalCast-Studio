@@ -564,38 +564,42 @@ export class OverlayGenerator {
   }
 
   /**
-   * Generate Prediction Overlay (revealed under the game section box)
+   * Generate Prediction Overlay (Two-Beat Pick Stamp revealed under the game section box)
    */
   async generatePredictionOverlay(
     predictionLabel: string,
     outputPath: string
   ): Promise<string> {
     const pred = this.escapeXml(predictionLabel);
-    let predFontSize = 46;
-    if (pred.length > 40) {
-      predFontSize = 28;
-    } else if (pred.length > 30) {
-      predFontSize = 32;
-    } else if (pred.length > 22) {
-      predFontSize = 38;
+    let predFontSize = 44;
+    if (pred.length > 42) {
+      predFontSize = 26;
+    } else if (pred.length > 32) {
+      predFontSize = 30;
+    } else if (pred.length > 24) {
+      predFontSize = 36;
     } else if (pred.length > 16) {
-      predFontSize = 42;
+      predFontSize = 40;
     }
 
     const svg = `
       <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <filter id="predShadow" x="-10%" y="-10%" width="120%" height="120%">
-            <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#000000" flood-opacity="0.65"/>
+          <linearGradient id="pickStampGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#065f46" stop-opacity="0.95"/>
+            <stop offset="50%" stop-color="#047857" stop-opacity="0.95"/>
+            <stop offset="100%" stop-color="#059669" stop-opacity="0.95"/>
+          </linearGradient>
+          <filter id="predShadow" x="-10%" y="-15%" width="120%" height="135%">
+            <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000000" flood-opacity="0.7"/>
           </filter>
         </defs>
 
-        <!-- Prediction Banner (Under the vertically centered game section box, black text on white highlight) -->
+        <!-- Two-Beat Pick Stamp Banner (Positioned right below centered game box at y=1060) -->
         <g filter="url(#predShadow)">
-          <!-- White Highlight Box (Positioned right below centered game box at y=1060) -->
-          <rect x="50" y="1060" width="980" height="100" rx="26" fill="#ffffff" fill-opacity="0.80" stroke="#cbd5e1" stroke-width="2.5"/>
-          <!-- Black Prediction Text -->
-          <text x="540" y="${Math.round(1060 + 50 + predFontSize * 0.35)}" fill="#000000" font-size="${predFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
+          <rect x="50" y="1060" width="980" height="108" rx="28" fill="url(#pickStampGrad)" stroke="#34d399" stroke-width="3.5"/>
+          <!-- Bold White Prediction Text (Centered across banner) -->
+          <text x="540" y="${Math.round(1060 + 54 + predFontSize * 0.35)}" fill="#ffffff" font-size="${predFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
             ${pred}
           </text>
         </g>
@@ -648,12 +652,34 @@ export class OverlayGenerator {
     const homeFontSize = home.length > 14 ? 24 : 29;
     const awayFontSize = away.length > 14 ? 24 : 29;
 
+    // Build sleek top segmented progress bar (Match X of N) positioned cleanly above the match pill
+    const safeTotal = Math.max(1, totalMatches);
+    const barTotalWidth = 900;
+    const barStartX = Math.round((1080 - barTotalWidth) / 2); // 90
+    const barGap = safeTotal > 1 ? Math.min(12, Math.floor(80 / safeTotal)) : 0;
+    const segWidth = Math.max(20, Math.floor((barTotalWidth - barGap * (safeTotal - 1)) / safeTotal));
+    const progressSegmentsSvg = Array.from({ length: safeTotal }, (_, idx) => {
+      const segNum = idx + 1;
+      const sx = barStartX + idx * (segWidth + barGap);
+      if (segNum < matchIndex) {
+        return `<rect x="${sx}" y="720" width="${segWidth}" height="12" rx="6" fill="#0369a1" stroke="#38bdf8" stroke-width="1"/>`;
+      }
+      if (segNum === matchIndex) {
+        return `<rect x="${sx}" y="718" width="${segWidth}" height="16" rx="8" fill="url(#activeSegGrad)" stroke="#7dd3fc" stroke-width="1.5"/>`;
+      }
+      return `<rect x="${sx}" y="720" width="${segWidth}" height="12" rx="6" fill="#1e293b" fill-opacity="0.72" stroke="#475569" stroke-width="1"/>`;
+    }).join('\n          ');
+
     const svg = `
       <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <linearGradient id="cardGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stop-color="#0f172a" stop-opacity="0.80"/>
-            <stop offset="100%" stop-color="#020617" stop-opacity="0.80"/>
+            <stop offset="0%" stop-color="#0f172a" stop-opacity="0.84"/>
+            <stop offset="100%" stop-color="#020617" stop-opacity="0.84"/>
+          </linearGradient>
+          <linearGradient id="activeSegGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#0369a1"/>
           </linearGradient>
           <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="120%">
             <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#000000" flood-opacity="0.7"/>
@@ -661,11 +687,14 @@ export class OverlayGenerator {
         </defs>
 
         <g filter="url(#cardShadow)">
-          <!-- 1. "MATCH X OF N" Pill - Positioned ON TOP OF the vertically centered box (y=670 to 730) -->
-          <rect x="360" y="670" width="360" height="60" rx="30" fill="#0369a1" fill-opacity="0.80" stroke="#38bdf8" stroke-width="2.5"/>
-          <text x="540" y="710" fill="#ffffff" font-size="26" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="1">
+          <!-- 1. "MATCH X OF N" Pill - Positioned above the progress bar & game box (y=642 to 702) -->
+          <rect x="360" y="642" width="360" height="60" rx="30" fill="#0369a1" fill-opacity="0.85" stroke="#38bdf8" stroke-width="2.5"/>
+          <text x="540" y="682" fill="#ffffff" font-size="26" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="1">
             MATCH ${matchIndex} OF ${totalMatches}
           </text>
+
+          <!-- 2. Segmented Match Progress Bar - Directly under "MATCH X OF N" pill (y=718 to 734) -->
+          ${progressSegmentsSvg}
 
           <!-- 2. Vertically Centered Game Section Box (height 290, y=750 to 1040) -->
           <rect x="50" y="750" width="980" height="290" rx="36" fill="url(#cardGrad)" stroke="#38bdf8" stroke-width="3"/>
@@ -971,6 +1000,132 @@ export class OverlayGenerator {
 
           <!-- Match Rows & Dividers -->
           ${rowsSvg}
+        </g>
+      </svg>
+    `;
+
+    const dir = path.dirname(outputPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+    await sharp(Buffer.from(svg)).png().toFile(outputPath);
+    return outputPath;
+  }
+  /**
+   * Generate Glowing Blue Thumbs-Up Like Callout Overlay (1080x1920 vertical canvas)
+   * Simple glowing blue thumbs-up with no circle around it + simple "Like" text underneath.
+   */
+  async generateLikeCalloutOverlay(outputPath: string): Promise<string> {
+    const svg = `
+      <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="fbThumbBlueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#60a5fa"/>
+            <stop offset="45%" stop-color="#1877F2"/>
+            <stop offset="100%" stop-color="#0b57d0"/>
+          </linearGradient>
+          <filter id="blueNeonGlow" x="-35%" y="-35%" width="170%" height="170%">
+            <feGaussianBlur stdDeviation="24" result="blurOuter"/>
+            <feFlood flood-color="#38bdf8" flood-opacity="0.85" result="glowColor"/>
+            <feComposite in="glowColor" in2="blurOuter" operator="in" result="softGlow"/>
+            <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.6" result="drop"/>
+            <feMerge>
+              <feMergeNode in="drop"/>
+              <feMergeNode in="softGlow"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+          <filter id="textShadow" x="-20%" y="-20%" width="140%" height="140%">
+            <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.8"/>
+          </filter>
+        </defs>
+
+        <!-- Big Glowing Blue Thumbs-Up (No circle around it, centered around x=540, y=870) -->
+        <g transform="translate(300, 635) scale(20)" filter="url(#blueNeonGlow)">
+          <!-- Wrist Cuff -->
+          <rect x="2" y="10.2" width="4.4" height="10.6" rx="1.4" fill="url(#fbThumbBlueGrad)" stroke="#93c5fd" stroke-width="0.45"/>
+          <!-- Thumb & Fingers -->
+          <path d="M8 10.4 L12.3 3.4 C12.8 2.6 14 2.4 14.8 3.0 C15.6 3.6 15.9 4.7 15.5 5.9 L14.4 9.2 L19.6 9.2 C21.2 9.2 22.3 10.6 22.0 12.1 L20.6 18.6 C20.3 19.9 19.2 20.8 17.8 20.8 L8 20.8 Z" fill="url(#fbThumbBlueGrad)" stroke="#93c5fd" stroke-width="0.45"/>
+        </g>
+
+        <!-- Simple "Like" text underneath -->
+        <text x="540" y="1130" fill="#ffffff" font-size="60" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="1.5" filter="url(#textShadow)">
+          Like
+        </text>
+      </svg>
+    `;
+
+    const dir = path.dirname(outputPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+    await sharp(Buffer.from(svg)).png().toFile(outputPath);
+    return outputPath;
+  }
+
+  /**
+   * Generate Dangling Subscribe Icon & Text Overlay (1080x1920 vertical canvas)
+   * Positioned cleanly in the middle between the top karaoke TTS text (y~180)
+   * and the "MATCH X OF N" pill (y=642), centered around y=410.
+   */
+  async generateSubscribeCalloutOverlay(outputPath: string): Promise<string> {
+    const svg = `
+      <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="subRedGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#ff3b3b"/>
+            <stop offset="55%" stop-color="#ef4444"/>
+            <stop offset="100%" stop-color="#b91c1c"/>
+          </linearGradient>
+          <filter id="subGlow" x="-25%" y="-25%" width="150%" height="150%">
+            <feGaussianBlur stdDeviation="16" result="blur"/>
+            <feFlood flood-color="#ef4444" flood-opacity="0.7" result="glowColor"/>
+            <feComposite in="glowColor" in2="blur" operator="in" result="softGlow"/>
+            <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.65" result="drop"/>
+            <feMerge>
+              <feMergeNode in="drop"/>
+              <feMergeNode in="softGlow"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+        </defs>
+
+        <!-- Floating Follow Pill with Praying Hands on both ends (Centered at x=540, y=358 to 468) -->
+        <g filter="url(#subGlow)">
+          <rect x="295" y="358" width="490" height="110" rx="55" fill="url(#subRedGrad)" stroke="#ffffff" stroke-width="4"/>
+
+          <!-- Left Praying Hands Icon (🙏) -->
+          <g transform="translate(332, 379) scale(2.85)">
+            <!-- Subtle light rays above hands -->
+            <line x1="12" y1="0.8" x2="12" y2="3.2" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="7.5" y1="2.2" x2="9" y2="4.2" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="16.5" y1="2.2" x2="15" y2="4.2" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>
+            <!-- Left hand -->
+            <path d="M11.6 5.0 C10.4 5.0 9.4 6.2 8.7 8.4 L6.4 15.2 L3.4 17.4 L5.4 20.6 L11.4 16.8 C11.8 16.5 11.9 15.9 11.9 15.2 L11.9 5.6 C11.9 5.2 11.8 5.0 11.6 5.0 Z" fill="#fcd34d" stroke="#92400e" stroke-width="0.9" stroke-linejoin="round"/>
+            <!-- Right hand -->
+            <path d="M12.4 5.0 C13.6 5.0 14.6 6.2 15.3 8.4 L17.6 15.2 L20.6 17.4 L18.6 20.6 L12.6 16.8 C12.2 16.5 12.1 15.9 12.1 15.2 L12.1 5.6 C12.1 5.2 12.2 5.0 12.4 5.0 Z" fill="#fbbf24" stroke="#92400e" stroke-width="0.9" stroke-linejoin="round"/>
+            <!-- Blue sleeve cuffs -->
+            <path d="M2.2 18.0 L5.0 16.2 L7.2 19.6 L4.4 21.4 Z" fill="#2563eb"/>
+            <path d="M21.8 18.0 L19.0 16.2 L16.8 19.6 L19.6 21.4 Z" fill="#2563eb"/>
+          </g>
+
+          <!-- Bold Centered "FOLLOW" Text -->
+          <text x="540" y="429" fill="#ffffff" font-size="48" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="3">
+            FOLLOW
+          </text>
+
+          <!-- Right Praying Hands Icon (🙏) -->
+          <g transform="translate(680, 379) scale(2.85)">
+            <!-- Subtle light rays above hands -->
+            <line x1="12" y1="0.8" x2="12" y2="3.2" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="7.5" y1="2.2" x2="9" y2="4.2" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="16.5" y1="2.2" x2="15" y2="4.2" stroke="#fde047" stroke-width="1.3" stroke-linecap="round"/>
+            <!-- Left hand -->
+            <path d="M11.6 5.0 C10.4 5.0 9.4 6.2 8.7 8.4 L6.4 15.2 L3.4 17.4 L5.4 20.6 L11.4 16.8 C11.8 16.5 11.9 15.9 11.9 15.2 L11.9 5.6 C11.9 5.2 11.8 5.0 11.6 5.0 Z" fill="#fcd34d" stroke="#92400e" stroke-width="0.9" stroke-linejoin="round"/>
+            <!-- Right hand -->
+            <path d="M12.4 5.0 C13.6 5.0 14.6 6.2 15.3 8.4 L17.6 15.2 L20.6 17.4 L18.6 20.6 L12.6 16.8 C12.2 16.5 12.1 15.9 12.1 15.2 L12.1 5.6 C12.1 5.2 12.2 5.0 12.4 5.0 Z" fill="#fbbf24" stroke="#92400e" stroke-width="0.9" stroke-linejoin="round"/>
+            <!-- Blue sleeve cuffs -->
+            <path d="M2.2 18.0 L5.0 16.2 L7.2 19.6 L4.4 21.4 Z" fill="#2563eb"/>
+            <path d="M21.8 18.0 L19.0 16.2 L16.8 19.6 L19.6 21.4 Z" fill="#2563eb"/>
+          </g>
         </g>
       </svg>
     `;

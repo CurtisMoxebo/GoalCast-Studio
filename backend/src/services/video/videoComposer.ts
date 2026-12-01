@@ -70,6 +70,44 @@ export class VideoComposer {
       : `${predSpoken} stands out as the strongest outcome.`;
   }
 
+  /**
+   * Builds smooth FFmpeg overlay x/y animation expressions for each match scene:
+   * - Card: cubic ease-out slide-in (0.38s), subtle alive float (±5px), cubic ease-in exit (0.32s)
+   * - Pick Stamp (two-beat reveal): elastic pop-in overshoot (+85px -> -14px -> 0px) at predRevealTime,
+   *   then floats and exits in exact lockstep with the match card.
+   */
+  public buildMatchOverlayExpressions(
+    matchStart: number,
+    matchEnd: number,
+    predRevealTime: number
+  ): { cardX: string; cardY: string; predX: string; predY: string } {
+    const enterDur = 0.38;
+    const exitDur = 0.32;
+    const enterEnd = Number((matchStart + enterDur).toFixed(3));
+    const exitStart = Number((matchEnd - exitDur).toFixed(3));
+    const popPhase1End = Number((predRevealTime + 0.18).toFixed(3));
+    const popPhase2End = Number((predRevealTime + 0.30).toFixed(3));
+
+    const floatExpr = `sin((t-${matchStart})*2.2)*5`;
+
+    const cardX = `if(lt(t,${enterEnd}), -w + (W/2 + w/2)*(1 - pow(1 - (t-${matchStart})/${enterDur}, 3)), if(gt(t,${exitStart}), (W-w)/2 + (W/2 + w/2)*pow((t-${exitStart})/${exitDur}, 3), (W-w)/2))`;
+    const cardY = `(H-h)/2 + ${floatExpr}`;
+
+    const predX = `if(gt(t,${exitStart}), (W-w)/2 + (W/2 + w/2)*pow((t-${exitStart})/${exitDur}, 3), (W-w)/2)`;
+    const predY = `if(lt(t,${popPhase1End}), (H-h)/2 + 85 - 99*(1 - pow(1 - (t-${predRevealTime})/0.18, 3)), if(lt(t,${popPhase2End}), (H-h)/2 - 14*(1 - (t-${popPhase1End})/0.12), (H-h)/2 + ${floatExpr}))`;
+
+    return { cardX, cardY, predX, predY };
+  }
+
+  /**
+   * Returns the 0-based index of the midway match where the dangling Subscribe
+   * callout should appear (e.g. 8 games -> index 3 / Match 4; 5 games -> index 2 / Match 3).
+   */
+  public getMidwayMatchIndex(totalGames: number): number {
+    if (totalGames <= 0) return -1;
+    return Math.ceil(totalGames / 2) - 1;
+  }
+
   private formatDisplayDate(dateStr: string): string {
     try {
       const d = new Date(dateStr.includes('T') ? dateStr : `${dateStr}T00:00:00`);
@@ -129,8 +167,9 @@ export class VideoComposer {
     }
 
     // Speech 3: Transition
+    const transText = "Like and save this video if you find it helpful — let's dive in!";
     const transAudioPath = path.join(workDir, 'speech_transition.wav');
-    const transSpeech = await tts.generateSpeech('Save this video for later and enjoy!', {
+    const transSpeech = await tts.generateSpeech(transText, {
       voice,
       speed: ttsSpeed,
       outputFilePath: transAudioPath
@@ -192,6 +231,14 @@ export class VideoComposer {
         celebrationTablePng
       );
     }
+
+    // Generate Big Facebook Like Callout PNG for the transition beat
+    const likeCalloutPng = path.join(workDir, 'overlay_like_callout.png');
+    await overlayGenerator.generateLikeCalloutOverlay(likeCalloutPng);
+
+    // Generate Dangling Subscribe Callout PNG for the midway prediction beat (5s duration)
+    const subscribeCalloutPng = path.join(workDir, 'overlay_subscribe_callout.png');
+    await overlayGenerator.generateSubscribeCalloutOverlay(subscribeCalloutPng);
 
     // Generate Single Game Section Box + Dedicated Prediction Banner for each match
     const matchCardPngs: string[] = [];
@@ -320,7 +367,7 @@ export class VideoComposer {
 
     // Transition speech
     spokenPhrases.push({
-      text: 'Save this video for later and enjoy!',
+      text: transText,
       startTime: phraseOffset,
       duration: transSpeech.durationSeconds,
       marginV: 100
@@ -379,6 +426,7 @@ export class VideoComposer {
       celebrationSfxPath: soundEffects.celebration,
       transAudioPath,
       transDuration,
+      transDingPath: fs.existsSync(soundEffects.ding) ? soundEffects.ding : undefined,
       matchScenes,
       outroAudioPath,
       swooshPath: soundEffects.swoosh,
@@ -395,8 +443,11 @@ export class VideoComposer {
       introDuration,
       celebrationTablePng,
       celebrationDuration,
+      likeCalloutPng,
+      subscribeCalloutPng,
       matchScenes,
       transDuration,
+      outroDuration,
       assSubtitlesPath,
       outputVideoPath
     });
@@ -457,6 +508,7 @@ export class VideoComposer {
     celebrationSfxPath: string;
     transAudioPath: string;
     transDuration: number;
+    transDingPath?: string;
     matchScenes: {
       introAudioPath: string;
       predAudioPath: string;
@@ -491,8 +543,15 @@ export class VideoComposer {
       const transVoiceIdx = inputCount++;
       command.input(params.transAudioPath);
 
+      let transDingIdx = -1;
+      if (params.transDingPath && fs.existsSync(params.transDingPath)) {
+        transDingIdx = inputCount++;
+        command.input(params.transDingPath);
+      }
+
       interface MatchAudioInputs {
         cardSwooshIdx: number;
+        revealSfxIdx: number;
         introVoiceIdx: number;
         predVoiceIdx: number;
       }
@@ -502,13 +561,16 @@ export class VideoComposer {
         const cardSwooshIdx = inputCount++;
         command.input(params.swooshPath);
 
+        const revealSfxIdx = inputCount++;
+        command.input(params.swooshPath);
+
         const introVoiceIdx = inputCount++;
         command.input(m.introAudioPath);
 
         const predVoiceIdx = inputCount++;
         command.input(m.predAudioPath);
 
-        matchInputs.push({ cardSwooshIdx, introVoiceIdx, predVoiceIdx });
+        matchInputs.push({ cardSwooshIdx, revealSfxIdx, introVoiceIdx, predVoiceIdx });
       }
 
       const outroVoiceIdx = inputCount++;
@@ -547,11 +609,16 @@ export class VideoComposer {
         currentOffset += params.celebrationDuration;
       }
 
-      // 4. Transition voice
+      // 4. Transition voice + ding SFX for Facebook Like callout
       const transMs = Math.round(currentOffset * 1000);
       filterSteps.push(
         `[${transVoiceIdx}:a]volume=1.5,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${transMs}|${transMs},apad=whole_len=${wholeSamples}[trans_v]`
       );
+      if (transDingIdx >= 0) {
+        filterSteps.push(
+          `[${transDingIdx}:a]volume=0.95,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${transMs}|${transMs},apad=whole_len=${wholeSamples}[trans_ding]`
+        );
+      }
       currentOffset += params.transDuration;
 
       // 5. Match voices & swooshes (Card enter swoosh -> Match intro announcement -> Prediction announcement without reveal swoosh)
@@ -562,17 +629,22 @@ export class VideoComposer {
         const cardSwooshMs = Math.round(currentOffset * 1000);
         const introVoiceMs = Math.round((currentOffset + 0.35) * 1000);
         const predRevealTime = currentOffset + m.predRevealOffset;
+        const predRevealMs = Math.round(predRevealTime * 1000);
         const predVoiceMs = Math.round((predRevealTime + 0.1) * 1000);
 
         // Swoosh as card slides in
         filterSteps.push(
-          `[${mi.cardSwooshIdx}:a]volume=1.0,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${cardSwooshMs}|${cardSwooshMs},apad=whole_len=${wholeSamples}[card_swoosh_${i}]`
+          `[${mi.cardSwooshIdx}:a]volume=0.95,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${cardSwooshMs}|${cardSwooshMs},apad=whole_len=${wholeSamples}[card_swoosh_${i}]`
+        );
+        // Crisp higher-pitched pop-whoosh SFX as the pick badge stamps in (two-beat reveal)
+        filterSteps.push(
+          `[${mi.revealSfxIdx}:a]asetrate=44100*1.28,aresample=44100,volume=0.52,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${predRevealMs}|${predRevealMs},apad=whole_len=${wholeSamples}[reveal_sfx_${i}]`
         );
         // Match announcement voice
         filterSteps.push(
           `[${mi.introVoiceIdx}:a]volume=1.5,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${introVoiceMs}|${introVoiceMs},apad=whole_len=${wholeSamples}[intro_v_${i}]`
         );
-        // Prediction voice (revealed cleanly without swoosh)
+        // Prediction voice (revealed right on the pick stamp)
         filterSteps.push(
           `[${mi.predVoiceIdx}:a]volume=1.5,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${predVoiceMs}|${predVoiceMs},apad=whole_len=${wholeSamples}[pred_v_${i}]`
         );
@@ -592,8 +664,11 @@ export class VideoComposer {
         mixInputs.push('[celeb_v]', '[celeb_sfx]');
       }
       mixInputs.push('[trans_v]');
+      if (transDingIdx >= 0) {
+        mixInputs.push('[trans_ding]');
+      }
       for (let i = 0; i < params.matchScenes.length; i++) {
-        mixInputs.push(`[card_swoosh_${i}]`, `[intro_v_${i}]`, `[pred_v_${i}]`);
+        mixInputs.push(`[card_swoosh_${i}]`, `[reveal_sfx_${i}]`, `[intro_v_${i}]`, `[pred_v_${i}]`);
       }
       mixInputs.push('[outro_v]');
 
@@ -624,6 +699,8 @@ export class VideoComposer {
     introDuration: number;
     celebrationTablePng?: string;
     celebrationDuration: number;
+    likeCalloutPng?: string;
+    subscribeCalloutPng?: string;
     matchScenes: {
       cardPngPath: string;
       predPngPath: string;
@@ -631,6 +708,7 @@ export class VideoComposer {
       sceneDuration: number;
     }[];
     transDuration: number;
+    outroDuration: number;
     assSubtitlesPath?: string;
     outputVideoPath: string;
   }): Promise<void> {
@@ -658,6 +736,18 @@ export class VideoComposer {
           confettiInputIdx = overlayInputIdx++;
           command.input(confettiVideoPath);
         }
+      }
+
+      let likeCalloutInputIdx = -1;
+      if (params.likeCalloutPng && fs.existsSync(params.likeCalloutPng)) {
+        likeCalloutInputIdx = overlayInputIdx++;
+        command.input(params.likeCalloutPng);
+      }
+
+      let subscribeCalloutInputIdx = -1;
+      if (params.subscribeCalloutPng && fs.existsSync(params.subscribeCalloutPng)) {
+        subscribeCalloutInputIdx = overlayInputIdx++;
+        command.input(params.subscribeCalloutPng);
       }
 
       const matchCardIndices: number[] = [];
@@ -709,10 +799,26 @@ export class VideoComposer {
         currentTime = celebEnd;
       }
 
-      // Transition time (clean view of background video while "Save this video for later and enjoy!" is spoken)
-      currentTime += params.transDuration;
+      // Transition beat: Glowing blue thumbs-up pops in and bounces energetically + ding SFX
+      const transStart = currentTime;
+      const transEnd = transStart + params.transDuration;
+      if (likeCalloutInputIdx >= 0) {
+        const pop1End = Number((transStart + 0.22).toFixed(3));
+        const pop2End = Number((transStart + 0.36).toFixed(3));
+        const exitStart = Number((transEnd - 0.28).toFixed(3));
+        const likeX = `if(gt(t,${exitStart}), (W-w)/2 + (W/2 + w/2)*pow((t-${exitStart})/0.28, 3), (W-w)/2)`;
+        const likeY = `if(lt(t,${pop1End}), (H-h)/2 + 120 - 150*(1 - pow(1 - (t-${transStart})/0.22, 3)), if(lt(t,${pop2End}), (H-h)/2 - 30*(1 - (t-${pop1End})/0.14), (H-h)/2 - abs(sin((t-${pop2End})*6.0))*28))`;
+        filters.push(
+          `${lastVideoStage}[${likeCalloutInputIdx}:v]overlay=x='${likeX}':y='${likeY}':enable='between(t,${transStart},${transEnd})'[v_like_callout]`
+        );
+        lastVideoStage = '[v_like_callout]';
+      }
+      currentTime = transEnd;
 
       // Match cards sequence (Game section box slides in, then prediction text reveals below it)
+      const midwayMatchIndex = this.getMidwayMatchIndex(params.matchScenes.length);
+      let midwaySubscribeStart = -1;
+
       for (let i = 0; i < params.matchScenes.length; i++) {
         const m = params.matchScenes[i];
         const cardInputIdx = matchCardIndices[i];
@@ -723,18 +829,43 @@ export class VideoComposer {
         const cardStage = `[v_card_${i}]`;
         const nextStage = `[v_match_${i}]`;
 
-        // 1. Single game section box: slides in from left in 0.35s, stays, slides out to right at matchEnd - 0.35s
+        if (i === midwayMatchIndex) {
+          midwaySubscribeStart = matchStart + 0.35;
+        }
+
+        const anim = this.buildMatchOverlayExpressions(matchStart, matchEnd, predRevealTime);
+
+        // 1. Single game section box + top progress bar: smooth cubic ease-out slide-in, gentle alive float, cubic ease-in exit
         filters.push(
-          `${lastVideoStage}[${cardInputIdx}:v]overlay=x='if(lt(t,${matchStart + 0.35}), -w + (W/2 + w/2)*(t-${matchStart})/0.35, if(gt(t,${matchEnd - 0.35}), (W-w)/2 + (W/2 + w/2)*(t-(${matchEnd-0.35}))/0.35, (W-w)/2))':y='(H-h)/2':enable='between(t,${matchStart},${matchEnd})'${cardStage}`
+          `${lastVideoStage}[${cardInputIdx}:v]overlay=x='${anim.cardX}':y='${anim.cardY}':enable='between(t,${matchStart},${matchEnd})'${cardStage}`
         );
 
-        // 2. Prediction text banner: revealed under the game box at predRevealTime, pops up slightly, slides out to right with card
+        // 2. Two-beat pick stamp banner: elastic spring pop-in at predRevealTime, floats & exits in lockstep with card
         filters.push(
-          `${cardStage}[${predInputIdx}:v]overlay=x='if(gt(t,${matchEnd - 0.35}), (W-w)/2 + (W/2 + w/2)*(t-(${matchEnd-0.35}))/0.35, (W-w)/2)':y='if(lt(t,${predRevealTime + 0.25}), (H-h)/2 + 60*(1 - (t-${predRevealTime})/0.25), (H-h)/2)':enable='between(t,${predRevealTime},${matchEnd})'${nextStage}`
+          `${cardStage}[${predInputIdx}:v]overlay=x='${anim.predX}':y='${anim.predY}':enable='between(t,${predRevealTime},${matchEnd})'${nextStage}`
         );
 
         lastVideoStage = nextStage;
         currentTime = matchEnd;
+      }
+
+      // 2b. Dangling Subscribe callout: appears midway between predictions (e.g. Match 4 of 8, Match 3 of 5) for 5 seconds
+      if (subscribeCalloutInputIdx >= 0 && midwaySubscribeStart >= 0) {
+        const subStart = Number(midwaySubscribeStart.toFixed(3));
+        const maxSubEnd = Math.max(subStart + 1.0, params.totalDuration - params.outroDuration);
+        const subEnd = Number(Math.min(subStart + 5.0, maxSubEnd).toFixed(3));
+        const dropEnd = Number((subStart + 0.35).toFixed(3));
+        const liftStart = Number((subEnd - 0.30).toFixed(3));
+
+        // Gentle pendulum sway left-right while dangling
+        const subX = `(W-w)/2 + sin((t-${subStart})*4.4)*14`;
+        // Drops down smoothly from above (0.35s), dangles with subtle vertical bob, lifts back up in last 0.30s
+        const subY = `if(lt(t,${dropEnd}), (H-h)/2 - 140*(1 - pow(1 - (t-${subStart})/0.35, 3)), if(gt(t,${liftStart}), (H-h)/2 - 140*pow((t-${liftStart})/0.30, 3), (H-h)/2 + cos((t-${subStart})*8.8)*4))`;
+
+        filters.push(
+          `${lastVideoStage}[${subscribeCalloutInputIdx}:v]overlay=x='${subX}':y='${subY}':enable='between(t,${subStart},${subEnd})'[v_subscribe_callout]`
+        );
+        lastVideoStage = '[v_subscribe_callout]';
       }
 
       // 3. Top-positioned Karaoke Subtitles with real-time active word highlight
@@ -872,12 +1003,12 @@ export class VideoComposer {
             i === chunkWords.length - 1 ? chunkStartTime + chunkDuration : wStart + wordDur;
           elapsedInChunk += wordDur;
 
-          // Render single-line chunk with currently spoken word in vibrant green highlight,
-          // explicitly anchored at top center (\an8) with \q2 (no line wrap)
+          // Render single-line chunk with currently spoken word in sky-blue (#38bdf8 -> ASS BGR &H00F8BD38&)
+          // matching the "MATCH X OF N" pill accent, explicitly anchored at top center (\an8) with \q2 (no line wrap)
           const line = chunkWords
             .map((w, idx) => {
               if (idx === i) {
-                return `{\\c&H0000FF00&}${w}{\\c&H00FFFFFF&}`;
+                return `{\\c&H00F8BD38&}${w}{\\c&H00FFFFFF&}`;
               }
               return w;
             })

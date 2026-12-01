@@ -191,9 +191,51 @@ test('Regression: VideoComposer generates Top-Positioned ASS subtitles with \\an
     assert.ok(line.includes(',100,,'), `Dialogue line must have MarginV 100: ${line}`);
   }
 
-  // Verify karaoke active-word highlight
-  assert.ok(content.includes('{\\c&H0000FF00&}'), 'Must contain green highlight for active spoken word');
+  // Verify karaoke active-word highlight (sky-blue #38bdf8 -> ASS BGR &H00F8BD38&)
+  assert.ok(content.includes('{\\c&H00F8BD38&}'), 'Must contain sky-blue highlight for active spoken word');
 
   // Clean up
   if (fs.existsSync(assPath)) fs.unlinkSync(assPath);
+});
+
+test('Point 2 Animation: VideoComposer.buildMatchOverlayExpressions generates cubic-eased card slide & elastic two-beat pick stamp', () => {
+  const anim = videoComposer.buildMatchOverlayExpressions(10, 18, 12.5);
+  assert.ok(anim.cardX.includes('pow('), 'Card entrance/exit must use cubic easing');
+  assert.ok(anim.cardY.includes('sin('), 'Card must include gentle alive float motion');
+  assert.ok(anim.predY.includes('85 - 99*'), 'Pick stamp must include elastic overshoot pop-in');
+  assert.ok(anim.predX.includes('pow('), 'Pick stamp must exit in sync with match card');
+});
+
+test('OverlayGenerator generates Big Facebook Like Callout PNG with 1080x1920 dimensions', async () => {
+  const tmpDir = path.join(os.tmpdir(), 'goalcast_tests_overlay');
+  const outputPath = path.join(tmpDir, 'test_like_callout.png');
+
+  await overlayGenerator.generateLikeCalloutOverlay(outputPath);
+
+  assert.ok(fs.existsSync(outputPath), 'Like callout PNG must exist on disk');
+  const metadata = await sharp(outputPath).metadata();
+  assert.equal(metadata.width, 1080);
+  assert.equal(metadata.height, 1920);
+  assert.equal(metadata.format, 'png');
+
+  if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+});
+
+test('OverlayGenerator & VideoComposer: Dangling Subscribe Callout PNG and midway match index (8->4, 5->3)', async () => {
+  assert.equal(videoComposer.getMidwayMatchIndex(8), 3); // Match 4 (0-based index 3)
+  assert.equal(videoComposer.getMidwayMatchIndex(5), 2); // Match 3 (0-based index 2)
+  assert.equal(videoComposer.getMidwayMatchIndex(1), 0); // Match 1 (0-based index 0)
+
+  const tmpDir = path.join(os.tmpdir(), 'goalcast_tests_overlay');
+  const outputPath = path.join(tmpDir, 'test_subscribe_callout.png');
+
+  await overlayGenerator.generateSubscribeCalloutOverlay(outputPath);
+
+  assert.ok(fs.existsSync(outputPath), 'Subscribe callout PNG must exist on disk');
+  const metadata = await sharp(outputPath).metadata();
+  assert.equal(metadata.width, 1080);
+  assert.equal(metadata.height, 1920);
+  assert.equal(metadata.format, 'png');
+
+  if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
 });
