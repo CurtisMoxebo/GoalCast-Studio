@@ -11,8 +11,11 @@ import {
   Alert,
   ScrollView,
   Image,
-  BackHandler
+  BackHandler,
+  Platform,
+  StatusBar as RNStatusBar
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { THEME } from '../constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,6 +23,7 @@ import { HistoryItem } from '../types';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
 import { sessionStore } from '../services/sessionStore';
+import { saveMediaToDevice } from '../services/mediaDownload';
 import { sharePredictionVideo, shareMultiplePredictionVideos } from '../services/socialShare';
 import { formatCreationDateTime, formatKickoffTime } from '../utils/dateUtils';
 import { triggerHaptic } from '../utils/haptics';
@@ -68,6 +72,9 @@ const TeamLogoItem: React.FC<{ name: string; logoUrl?: string }> = ({ name, logo
 };
 
 export const HistoryScreen: React.FC = () => {
+  const insets = useSafeAreaInsets();
+  const modalTopInset =
+    Math.max(insets.top, Platform.OS === 'android' ? RNStatusBar.currentHeight || 28 : 0) + 8;
   const [history, setHistory] = useState<HistoryItem[]>(() => {
     return sessionStore.getHistory() || [];
   });
@@ -92,6 +99,7 @@ export const HistoryScreen: React.FC = () => {
   const [recapImageUri, setRecapImageUri] = useState<string | null>(null);
   const [isGeneratingRecap, setIsGeneratingRecap] = useState(false);
   const [isDownloadingRecap, setIsDownloadingRecap] = useState(false);
+  const [isDownloadingHistoryVideo, setIsDownloadingHistoryVideo] = useState(false);
   const [isSharingRecap, setIsSharingRecap] = useState(false);
 
   // Outcome Dropdown & Autosave State
@@ -467,52 +475,41 @@ export const HistoryScreen: React.FC = () => {
     }
   };
 
+  const handleDownloadHistoryVideo = async (item: HistoryItem) => {
+    if (isDownloadingHistoryVideo) return;
+    try {
+      setIsDownloadingHistoryVideo(true);
+      const localFilename = `goalcast_${item.id}.mp4`;
+      let sourceUri: string;
+
+      if (await deviceStorage.doesVideoExist(localFilename)) {
+        sourceUri = deviceStorage.getVideoUri(localFilename);
+      } else {
+        sourceUri = mobileApi.getVideoDownloadUrl(item.id);
+      }
+
+      await saveMediaToDevice({
+        sourceUri,
+        filename: localFilename,
+        mediaType: 'video',
+        label: 'Video'
+      });
+    } finally {
+      setIsDownloadingHistoryVideo(false);
+    }
+  };
+
   const handleDownloadRecapImage = async () => {
-    if (!recapTargetItem) return;
+    if (!recapTargetItem || isDownloadingRecap) return;
     try {
       setIsDownloadingRecap(true);
-      const FileSystem = await import('expo-file-system/legacy');
-      const MediaLibrary = await import('expo-media-library');
-
-      // 1. Download image to app cache
       const remoteUrl = mobileApi.getRecapImageUrl(recapTargetItem.id, true);
-      const localUri = `${FileSystem.cacheDirectory}goalcast_recap_${recapTargetItem.id}.png`;
-      const dl = await FileSystem.downloadAsync(remoteUrl, localUri);
-
-      // 2. Request permission and save to Gallery
-      const { status } = await MediaLibrary.requestPermissionsAsync();
-      if (status === 'granted') {
-        const asset = await MediaLibrary.createAssetAsync(dl.uri);
-        try {
-          const album = await MediaLibrary.getAlbumAsync('GoalCast Studio');
-          if (album == null) {
-            await MediaLibrary.createAlbumAsync('GoalCast Studio', asset, false);
-          } else {
-            await MediaLibrary.addAssetsToAlbumAsync([asset], album, false);
-          }
-        } catch (albumErr) {
-          console.warn('[HistoryScreen] Album save fallback:', albumErr);
-        }
-
-        Alert.alert(
-          '✅ Image Saved',
-          'Recap image has been saved directly to your phone\'s Photos / Gallery in the "GoalCast Studio" album!'
-        );
-      } else {
-        // Fallback to sharing if permission denied
-        const Sharing = await import('expo-sharing');
-        if (await Sharing.isAvailableAsync()) {
-          await Sharing.shareAsync(dl.uri, {
-            mimeType: 'image/png',
-            dialogTitle: 'Save Recap Image'
-          });
-        } else {
-          Alert.alert('Permission Denied', 'Please grant photo permissions to save to gallery.');
-        }
-      }
-    } catch (err: any) {
-      console.warn('[HistoryScreen] Error saving recap image:', err);
-      Alert.alert('Save Failed', err?.message || 'Could not save recap image to gallery.');
+      await saveMediaToDevice({
+        sourceUri: remoteUrl,
+        filename: `goalcast_recap_${recapTargetItem.id}.png`,
+        mediaType: 'image',
+        label: 'Recap Image'
+      });
     } finally {
       setIsDownloadingRecap(false);
     }
@@ -1008,35 +1005,57 @@ export const HistoryScreen: React.FC = () => {
       <Modal
         visible={activeVideoUri !== null}
         animationType="slide"
+        statusBarTranslucent={false}
         onRequestClose={() => {
           setActiveVideoUri(null);
           setCurrentPlayingItem(null);
         }}
       >
-        <View style={styles.videoModalContainer}>
+        <View style={[styles.videoModalContainer, { paddingTop: modalTopInset }]}>
           <View style={styles.videoModalHeader}>
             <Text style={styles.videoModalTitle}>Prediction Reel</Text>
             <View style={styles.videoHeaderActions}>
               {currentPlayingItem && (
-                <TouchableOpacity
-                  onPress={() => handleShareVideo(currentPlayingItem)}
-                  style={styles.videoShareHeaderBtn}
-                  disabled={isSharing}
-                >
-                  {isSharing ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
-                    <View style={styles.videoShareHeaderInner}>
-                      <Ionicons
-                        name="share-social-outline"
-                        size={16}
-                        color="#ffffff"
-                        style={{ marginRight: 6 }}
-                      />
-                      <Text style={styles.videoShareHeaderBtnText}>Share</Text>
-                    </View>
-                  )}
-                </TouchableOpacity>
+                <>
+                  <TouchableOpacity
+                    onPress={() => handleDownloadHistoryVideo(currentPlayingItem)}
+                    style={styles.videoShareHeaderBtn}
+                    disabled={isDownloadingHistoryVideo}
+                  >
+                    {isDownloadingHistoryVideo ? (
+                      <ActivityIndicator size="small" color="#ffffff" />
+                    ) : (
+                      <View style={styles.videoShareHeaderInner}>
+                        <Ionicons
+                          name="download-outline"
+                          size={16}
+                          color="#ffffff"
+                          style={{ marginRight: 5 }}
+                        />
+                        <Text style={styles.videoShareHeaderBtnText}>Save</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handleShareVideo(currentPlayingItem)}
+                    style={styles.videoShareHeaderBtn}
+                    disabled={isSharing}
+                  >
+                    {isSharing ? (
+                      <ActivityIndicator size="small" color="#ffffff" />
+                    ) : (
+                      <View style={styles.videoShareHeaderInner}>
+                        <Ionicons
+                          name="share-social-outline"
+                          size={16}
+                          color="#ffffff"
+                          style={{ marginRight: 6 }}
+                        />
+                        <Text style={styles.videoShareHeaderBtnText}>Share</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                </>
               )}
               <TouchableOpacity
                 onPress={() => {

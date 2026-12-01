@@ -72,9 +72,13 @@ type Tab = 'GAMES' | 'POST' | 'HISTORY' | 'SETTINGS';
 function MainApp() {
   const [currentTab, setCurrentTab] = useState<Tab>('GAMES');
   const insets = useSafeAreaInsets();
+  const topInset = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? RNStatusBar.currentHeight || 28 : 0
+  );
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
+    <View style={[styles.container, { paddingTop: topInset }]}>
       <StatusBar style="light" />
 
       {/* Main Screen Content */}

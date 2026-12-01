@@ -10,8 +10,11 @@ import {
   Alert,
   Dimensions,
   Linking,
-  ScrollView
+  ScrollView,
+  Platform,
+  StatusBar as RNStatusBar
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
@@ -21,6 +24,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
 import { sessionStore } from '../services/sessionStore';
+import { saveMediaToDevice } from '../services/mediaDownload';
 import { computeVideoPipelineStages } from '../utils/videoPipelineUtils';
 import {
   shareToSocialMedia,
@@ -118,9 +122,14 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   onCancelled,
   onAccepted
 }) => {
+  const insets = useSafeAreaInsets();
+  const modalTopInset =
+    Math.max(insets.top, Platform.OS === 'android' ? RNStatusBar.currentHeight || 28 : 0) + 8;
+
   const [progressPercent, setProgressPercent] = useState(5);
   const [progressMessage, setProgressMessage] = useState('Initiating video rendering...');
   const [isDownloadingVideo, setIsDownloadingVideo] = useState(false);
+  const [isSavingToGallery, setIsSavingToGallery] = useState(false);
   const [isRendering, setIsRendering] = useState(true);
   const [localVideoUri, setLocalVideoUri] = useState<string | null>(null);
   const [isAccepted, setIsAccepted] = useState(false);
@@ -295,72 +304,20 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     }
   };
 
-  // Download Video Handler (Saves directly to device Gallery / Camera Roll)
+  // Download Video Handler (Saves directly to device Gallery / Downloads)
   const handleDownloadVideo = async () => {
-    if (!localVideoUri) return;
+    if (!localVideoUri || isSavingToGallery) return;
     try {
-      const { Platform, ToastAndroid, Alert } = await import('react-native');
-      const MediaLibrary = await import('expo-media-library');
-
-      // Request media library permission
-      const { status } = await MediaLibrary.requestPermissionsAsync();
-
-      if (status === 'granted') {
-        const asset = await MediaLibrary.createAssetAsync(localVideoUri);
-
-        try {
-          const album = await MediaLibrary.getAlbumAsync('GoalCast Studio');
-          if (album == null) {
-            await MediaLibrary.createAlbumAsync('GoalCast Studio', asset, false);
-          } else {
-            await MediaLibrary.addAssetsToAlbumAsync([asset], album, false);
-          }
-        } catch (albumErr) {
-          // Album creation fallback - asset is already created in main gallery
-          console.warn('[PreviewModal] Album organization fallback:', albumErr);
-        }
-
-        if (Platform.OS === 'android') {
-          try {
-            ToastAndroid.show('✅ Video saved to your Gallery!', ToastAndroid.LONG);
-          } catch { }
-        }
-        Alert.alert(
-          '✅ Video Saved',
-          'The video has been saved directly to your phone’s Photos / Gallery in the "GoalCast Studio" album!'
-        );
-      } else {
-        // Fallback to sharing / file save dialog if permission denied
-        const Sharing = await import('expo-sharing');
-        const isAvailable = await Sharing.isAvailableAsync().catch(() => false);
-        if (isAvailable) {
-          await Sharing.shareAsync(localVideoUri, {
-            mimeType: 'video/mp4',
-            dialogTitle: 'Save Video to Device',
-            UTI: 'public.movie'
-          });
-        } else {
-          Alert.alert(
-            'Permission Required',
-            'Storage permission is required to save videos directly to your device gallery.'
-          );
-        }
-      }
-    } catch (err: any) {
-      console.warn('[PreviewModal] Error downloading video:', err);
-      // Graceful fallback to native share
-      try {
-        const Sharing = await import('expo-sharing');
-        if (await Sharing.isAvailableAsync()) {
-          await Sharing.shareAsync(localVideoUri, {
-            mimeType: 'video/mp4',
-            dialogTitle: 'Save Video',
-            UTI: 'public.movie'
-          });
-        }
-      } catch (fallbackErr) {
-        Alert.alert('Download Error', `Could not save video: ${err?.message || 'Unknown error'}`);
-      }
+      setIsSavingToGallery(true);
+      const filename = `goalcast_${groupId || jobId || Date.now()}.mp4`;
+      await saveMediaToDevice({
+        sourceUri: localVideoUri,
+        filename,
+        mediaType: 'video',
+        label: 'Video'
+      });
+    } finally {
+      setIsSavingToGallery(false);
     }
   };
 
@@ -542,8 +499,8 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={handleCancelPress}>
-      <View style={styles.container}>
+    <Modal visible={visible} animationType="slide" transparent={false} statusBarTranslucent={false} onRequestClose={handleCancelPress}>
+      <View style={[styles.container, { paddingTop: modalTopInset }]}>
         {/* Header with Return Home, Download Icon, and General Share Icon */}
         <View style={styles.header}>
           <TouchableOpacity
@@ -563,9 +520,14 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
               <TouchableOpacity
                 style={styles.headerIconBtn}
                 onPress={handleDownloadVideo}
+                disabled={isSavingToGallery}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Ionicons name="download-outline" size={24} color={THEME.colors.primary} />
+                {isSavingToGallery ? (
+                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                ) : (
+                  <Ionicons name="download-outline" size={24} color={THEME.colors.primary} />
+                )}
               </TouchableOpacity>
 
               <TouchableOpacity
