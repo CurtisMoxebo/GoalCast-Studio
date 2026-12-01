@@ -279,25 +279,31 @@ router.get('/tiktok/callback', async (req: Request, res: Response): Promise<void
     if (tokenData.data?.access_token || tokenData.access_token) {
       const accessToken = tokenData.data?.access_token || tokenData.access_token;
       const refreshToken = tokenData.data?.refresh_token || tokenData.refresh_token;
-      const openId = tokenData.data?.open_id || tokenData.open_id;
 
       // Update runtime process environment
       process.env.TIKTOK_ACCESS_TOKEN = accessToken;
       process.env.TIKTOK_REFRESH_TOKEN = refreshToken;
 
-      // Persist tokens to disk
+      // Persist tokens directly to .env
       try {
-        const tokensPath = path.join(process.cwd(), 'social_tokens.json');
-        const existing = fs.existsSync(tokensPath) ? JSON.parse(fs.readFileSync(tokensPath, 'utf8')) : {};
-        existing.tiktok = {
-          accessToken,
-          refreshToken,
-          openId,
-          savedAt: new Date().toISOString()
+        const envPath = path.join(process.cwd(), '.env');
+        let envContent = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
+        const upsertEnvVar = (key: string, val: string) => {
+          if (!val) return;
+          const regex = new RegExp(`^${key}=.*$`, 'm');
+          if (regex.test(envContent)) {
+            envContent = envContent.replace(regex, `${key}=${val}`);
+          } else {
+            envContent = `${envContent.replace(/\s*$/, '')}\n${key}=${val}\n`;
+          }
         };
-        fs.writeFileSync(tokensPath, JSON.stringify(existing, null, 2));
+        upsertEnvVar('TIKTOK_ACCESS_TOKEN', accessToken);
+        if (refreshToken) {
+          upsertEnvVar('TIKTOK_REFRESH_TOKEN', refreshToken);
+        }
+        fs.writeFileSync(envPath, envContent, 'utf8');
       } catch (saveErr) {
-        console.warn('[TikTok OAuth] Could not persist tokens to disk:', saveErr);
+        console.warn('[TikTok OAuth] Could not persist tokens to .env:', saveErr);
       }
 
       res.type('html').send(`
@@ -368,11 +374,13 @@ router.get('/tiktok/token', (_req: Request, res: Response): void => {
 
   if (!accessToken) {
     try {
-      const tokensPath = path.join(process.cwd(), 'social_tokens.json');
-      if (fs.existsSync(tokensPath)) {
-        const data = JSON.parse(fs.readFileSync(tokensPath, 'utf8'));
-        accessToken = data.tiktok?.accessToken || '';
-        refreshToken = data.tiktok?.refreshToken || '';
+      const envPath = path.join(process.cwd(), '.env');
+      if (fs.existsSync(envPath)) {
+        const envContent = fs.readFileSync(envPath, 'utf8');
+        const accessMatch = envContent.match(/^TIKTOK_ACCESS_TOKEN=(.+)$/m);
+        const refreshMatch = envContent.match(/^TIKTOK_REFRESH_TOKEN=(.+)$/m);
+        if (accessMatch) accessToken = accessMatch[1].trim();
+        if (refreshMatch) refreshToken = refreshMatch[1].trim();
       }
     } catch {}
   }
