@@ -5,7 +5,7 @@ import ffmpeg from 'fluent-ffmpeg';
 import { assetsManager } from './assetsManager';
 import { overlayGenerator, OverlayGameData } from './overlayGenerator';
 import { getTTSService } from '../tts/ttsFactory';
-import { DEFAULT_TTS_SPEED } from '../../constants/videoDefaults';
+import { DEFAULT_TTS_SPEED, DEFAULT_VOICE_ACTOR } from '../../constants/videoDefaults';
 
 // Configure ffmpeg & ffprobe paths
 try {
@@ -135,11 +135,11 @@ export class VideoComposer {
 
     const formattedDate = this.formatDisplayDate(input.targetDate);
     const tts = getTTSService();
-    const voice = input.voiceActor || 'hearth';
+    const voice = input.voiceActor || DEFAULT_VOICE_ACTOR;
     const soundEffects = assetsManager.getSoundEffects();
 
     // 1. Generate Voice Audio Clips & Measure Timelines
-    notify(15, `Synthesizing voice actor speech clips with Kokoro TTS (speed ${DEFAULT_TTS_SPEED}x)`);
+    notify(15, `Synthesizing voice actor speech clips (${tts.providerName}, speed ${DEFAULT_TTS_SPEED}x)`);
     const ttsSpeed = DEFAULT_TTS_SPEED;
 
     // Speech 1: Optional Custom Opening Speech + Intro

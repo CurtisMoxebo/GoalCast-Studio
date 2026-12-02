@@ -1,4 +1,4 @@
-export type TTSVoice = 'hearth' | 'alloy' | 'jessica' | 'adam' | 'liam' | string;
+export type TTSVoice = 'andrew' | 'brian' | 'ryan' | 'ava' | 'emma' | 'sonia' | string;
 
 export interface VoiceOption {
   id: TTSVoice;

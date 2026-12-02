@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { assetsManager } from '../services/video/assetsManager';
-import { AVAILABLE_VOICES } from '../services/tts/kokoroTtsService';
+import { getTTSService } from '../services/tts/ttsFactory';
 import { voicePreviewService } from '../services/tts/voicePreviewService';
 import {
   DEFAULT_BACKGROUND_VIDEO,
@@ -33,7 +33,7 @@ router.get('/assets', (_req: Request, res: Response) => {
       name: a.name,
       filename: a.filename
     })),
-    voices: AVAILABLE_VOICES,
+    voices: getTTSService().getAvailableVoices(),
     defaultSettings: {
       backgroundVideo: videos[0]?.filename || DEFAULT_BACKGROUND_VIDEO,
       backgroundAudio: audio[0]?.filename || DEFAULT_BACKGROUND_AUDIO,

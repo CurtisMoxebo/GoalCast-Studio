@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { assetsManager } from '../video/assetsManager';
-import { AVAILABLE_VOICES } from './kokoroTtsService';
 import { getTTSService } from './ttsFactory';
 import { DEFAULT_TTS_SPEED, VOICE_PREVIEW_SAMPLE_TEXT } from '../../constants/videoDefaults';
 
@@ -26,7 +25,9 @@ export class VoicePreviewService {
 
   isValidVoiceId(voiceId: string): boolean {
     const normalized = voiceId.toLowerCase();
-    return AVAILABLE_VOICES.some((v) => v.id === normalized);
+    return getTTSService()
+      .getAvailableVoices()
+      .some((v) => v.id === normalized);
   }
 
   /**
@@ -82,7 +83,7 @@ export class VoicePreviewService {
     const generated: string[] = [];
     const existing: string[] = [];
 
-    for (const voice of AVAILABLE_VOICES) {
+    for (const voice of getTTSService().getAvailableVoices()) {
       const filePath = this.getVoicePreviewPath(voice.id);
       if (fs.existsSync(filePath) && fs.statSync(filePath).size > 44) {
         existing.push(voice.id);

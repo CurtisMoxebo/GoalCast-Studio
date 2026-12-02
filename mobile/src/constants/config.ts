@@ -54,7 +54,7 @@ export const DEFAULT_THUMBNAIL_TIME_STR = '00:05';
  */
 export const DEFAULT_BACKGROUND_VIDEO = 'background_video_1.mp4';
 export const DEFAULT_BACKGROUND_AUDIO = 'background_track_1.mp3';
-export const DEFAULT_VOICE_ACTOR = 'hearth';
+export const DEFAULT_VOICE_ACTOR = 'andrew';
 export const DEFAULT_DESCRIPTION_TEMPLATE =
   'Football predictions for {date} ⚽🔥\n#football #soccer #predictions #fyp';
 export const MIN_SCHEDULE_ADVANCE_MINUTES = 29.5;
