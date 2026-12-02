@@ -8,9 +8,12 @@ export interface VoiceOption {
   description?: string;
 }
 
+export type TTSMood = 'normal' | 'excited';
+
 export interface GenerateSpeechOptions {
   voice?: TTSVoice;
   speed?: number;
+  mood?: TTSMood;
   outputFilePath: string; // destination .wav or .mp3
 }
 

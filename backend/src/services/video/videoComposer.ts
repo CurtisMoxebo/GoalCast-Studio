@@ -142,16 +142,17 @@ export class VideoComposer {
     notify(15, `Synthesizing voice actor speech clips (${tts.providerName}, speed ${DEFAULT_TTS_SPEED}x)`);
     const ttsSpeed = DEFAULT_TTS_SPEED;
 
-    // Speech 1: Optional Custom Opening Speech + Intro
-    const baseIntroText = `Here comes our best ${input.games.length} analysis for the football games going on on ${formattedDate}`;
+    // Speech 1: Optional Custom Opening Speech + Intro (spoken with excited, upbeat delivery)
+    const baseIntroText = `Here comes our best ${input.games.length} analysis for the football games going on on ${formattedDate}!`;
     const customIntro = (input.customIntroSpeech || '').trim();
     const introText = customIntro
-      ? `${customIntro}${/[.!?]$/.test(customIntro) ? '' : '.'} ${baseIntroText}`
+      ? `${customIntro}${/[.!?]$/.test(customIntro) ? '' : '!'} ${baseIntroText}`
       : baseIntroText;
     const introAudioPath = path.join(workDir, 'speech_intro.wav');
     const introSpeech = await tts.generateSpeech(introText, {
       voice,
       speed: ttsSpeed,
+      mood: 'excited',
       outputFilePath: introAudioPath
     });
 

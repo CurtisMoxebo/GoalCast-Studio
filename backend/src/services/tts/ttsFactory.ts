@@ -7,12 +7,12 @@ let ttsInstance: ITTSService | null = null;
 export function getTTSService(): ITTSService {
   if (ttsInstance) return ttsInstance;
 
-  const provider = (process.env.TTS_PROVIDER || 'edge').toLowerCase().trim();
-  if (provider === 'kokoro') {
-    ttsInstance = new KokoroTTSService();
-  } else {
-    // Default to EdgeTTSService (node-edge-tts) with automatic Kokoro fallback on error
+  const provider = (process.env.TTS_PROVIDER || 'kokoro').toLowerCase().trim();
+  if (provider === 'edge') {
     ttsInstance = new EdgeTTSService();
+  } else {
+    // Default to KokoroTTSService; set TTS_PROVIDER=edge to use node-edge-tts
+    ttsInstance = new KokoroTTSService();
   }
   return ttsInstance;
 }

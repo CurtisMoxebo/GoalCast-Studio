@@ -28,16 +28,13 @@ test('Regression API: GET /api/media/assets', async () => {
   assert.ok(Array.isArray(res.body.backgroundVideos));
   assert.ok(Array.isArray(res.body.backgroundAudio));
 
-  // Voices: must support 3 male and 3 female Edge TTS voices
+  // Voices: must support the 5 Kokoro voices
   const voiceIds = (res.body.voices || []).map((v: any) => v.id);
-  assert.ok(voiceIds.includes('andrew'));
-  assert.ok(voiceIds.includes('brian'));
-  assert.ok(voiceIds.includes('ryan'));
-  assert.ok(voiceIds.includes('ava'));
-  assert.ok(voiceIds.includes('emma'));
-  assert.ok(voiceIds.includes('sonia'));
-  assert.equal((res.body.voices || []).filter((v: any) => v.gender === 'male').length, 3);
-  assert.equal((res.body.voices || []).filter((v: any) => v.gender === 'female').length, 3);
+  assert.ok(voiceIds.includes('hearth'));
+  assert.ok(voiceIds.includes('alloy'));
+  assert.ok(voiceIds.includes('jessica'));
+  assert.ok(voiceIds.includes('adam'));
+  assert.ok(voiceIds.includes('liam'));
 
   // Default settings
   assert.ok(res.body.defaultSettings);
@@ -79,7 +76,7 @@ test('Regression API: GET /api/media/voice-preview/:voiceId streams valid voice 
   assert.equal(traversalRes.status, 404);
 
   const validRes = await request(app)
-    .get('/api/media/voice-preview/andrew')
+    .get('/api/media/voice-preview/hearth')
     .set('Range', 'bytes=0-1023');
   assert.equal(validRes.status, 206);
   assert.equal(validRes.headers['content-type'], 'audio/wav');

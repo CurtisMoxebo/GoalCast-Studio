@@ -146,8 +146,12 @@ export class EdgeTTSService implements ITTSService {
     options: GenerateSpeechOptions
   ): Promise<{ durationSeconds: number; filePath: string }> {
     const profile = this.resolveVoiceProfile(options.voice);
-    const speed = options.speed ?? DEFAULT_TTS_SPEED;
-    const rate = formatEdgeRate(speed);
+    const baseSpeed = options.speed ?? DEFAULT_TTS_SPEED;
+    const isExcited = options.mood === 'excited';
+    const effectiveSpeed = isExcited ? baseSpeed * 1.06 : baseSpeed;
+    const rate = formatEdgeRate(effectiveSpeed);
+    const pitch = isExcited ? '+7Hz' : '+0Hz';
+    const volume = isExcited ? '+10%' : '+0%';
     const outPath = options.outputFilePath;
 
     const dir = path.dirname(outPath);
@@ -170,6 +174,8 @@ export class EdgeTTSService implements ITTSService {
           lang: profile.lang,
           outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
           rate,
+          pitch,
+          volume,
           timeout: 20000
         });
 
