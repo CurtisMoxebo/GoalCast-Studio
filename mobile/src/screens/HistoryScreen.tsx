@@ -104,6 +104,7 @@ export const HistoryScreen: React.FC = () => {
 
   // Outcome Dropdown & Autosave State
   const [openDropdownGameId, setOpenDropdownGameId] = useState<string | null>(null);
+  const [isDetailMenuOpen, setIsDetailMenuOpen] = useState(false);
   const [savedOutcomeToast, setSavedOutcomeToast] = useState<string | null>(null);
 
   const loadHistory = async (forceRefresh = false) => {
@@ -143,6 +144,10 @@ export const HistoryScreen: React.FC = () => {
       if (activeVideoUri || recapImageUri) {
         return false; // Let active inner modal handle its own back press
       }
+      if (isDetailMenuOpen) {
+        setIsDetailMenuOpen(false);
+        return true;
+      }
       if (detailItem) {
         setDetailItem(null);
         setOpenDropdownGameId(null);
@@ -161,7 +166,7 @@ export const HistoryScreen: React.FC = () => {
     );
 
     return () => subscription.remove();
-  }, [isSelectMode, detailItem, activeVideoUri, recapImageUri]);
+  }, [isSelectMode, detailItem, isDetailMenuOpen, activeVideoUri, recapImageUri]);
 
   // --- Multi-select handlers ---
   const handleItemLongPress = (item: HistoryItem) => {
@@ -715,11 +720,12 @@ export const HistoryScreen: React.FC = () => {
       ) : (
         /* Full-Page Game Group Details View */
         <View style={styles.detailPageContainer}>
-          {/* Page Header with Back Button */}
+          {/* Page Header with Back Button & Top-Right Action Menu */}
           <View style={styles.detailPageHeader}>
             <TouchableOpacity
               style={styles.detailBackBtn}
               onPress={() => {
+                setIsDetailMenuOpen(false);
                 setDetailItem(null);
                 setOpenDropdownGameId(null);
               }}
@@ -734,7 +740,83 @@ export const HistoryScreen: React.FC = () => {
                 {formatCreationDateTime(detailItem.createdAt || detailItem.targetDate)} • {detailItem.games?.length || 0} Games
               </Text>
             </View>
+
+            <TouchableOpacity
+              style={[styles.detailMenuBtn, isDetailMenuOpen && styles.detailMenuBtnActive]}
+              onPress={() => {
+                setOpenDropdownGameId(null);
+                setIsDetailMenuOpen((prev) => !prev);
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              {isGeneratingRecap || isSharing || isDeleting ? (
+                <ActivityIndicator size="small" color={THEME.colors.primary} />
+              ) : (
+                <Ionicons name="ellipsis-vertical" size={20} color={THEME.colors.textPrimary} />
+              )}
+            </TouchableOpacity>
           </View>
+
+          {/* Top-Right Dropdown Menu Overlay */}
+          {isDetailMenuOpen && (
+            <>
+              <TouchableOpacity
+                style={styles.detailMenuBackdrop}
+                activeOpacity={1}
+                onPress={() => setIsDetailMenuOpen(false)}
+              />
+              <View style={styles.detailMenuDropdown}>
+                <TouchableOpacity
+                  style={styles.detailMenuItem}
+                  onPress={() => {
+                    setIsDetailMenuOpen(false);
+                    handleOpenRecapImage(detailItem);
+                  }}
+                  disabled={isGeneratingRecap}
+                >
+                  <Ionicons name="image-outline" size={18} color="#a78bfa" />
+                  <Text style={styles.detailMenuItemText}>Generate Recap Image</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.detailMenuItem}
+                  onPress={() => {
+                    setIsDetailMenuOpen(false);
+                    handleWatchVideo(detailItem);
+                  }}
+                >
+                  <Ionicons name="play-circle-outline" size={18} color="#34d399" />
+                  <Text style={styles.detailMenuItemText}>Watch Video</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.detailMenuItem}
+                  onPress={() => {
+                    setIsDetailMenuOpen(false);
+                    handleShareVideo(detailItem);
+                  }}
+                  disabled={isSharing}
+                >
+                  <Ionicons name="share-social-outline" size={18} color={THEME.colors.primary} />
+                  <Text style={styles.detailMenuItemText}>Share</Text>
+                </TouchableOpacity>
+
+                <View style={styles.detailMenuDivider} />
+
+                <TouchableOpacity
+                  style={styles.detailMenuItem}
+                  onPress={() => {
+                    setIsDetailMenuOpen(false);
+                    handleDeleteSingle(detailItem);
+                  }}
+                  disabled={isDeleting}
+                >
+                  <Ionicons name="trash-outline" size={18} color="#ef4444" />
+                  <Text style={[styles.detailMenuItemText, styles.detailMenuItemTextDanger]}>Delete</Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
 
             {/* Overall Group Outcome Banner */}
             {detailItem && (() => {
@@ -784,10 +866,67 @@ export const HistoryScreen: React.FC = () => {
                 const isOpen = openDropdownGameId === gameKey;
 
                 return (
-                  <View key={idx} style={styles.gameCard}>
-                    {/* Manual Real Outcome Dropbox Selector */}
+                  <View
+                    key={idx}
+                    style={[
+                      styles.gameCard,
+                      outcomeVal === 'HIT' && styles.gameCardHit,
+                      outcomeVal === 'MISS' && styles.gameCardMiss
+                    ]}
+                  >
+                    {/* Teams & Kickoff Time Hero Row */}
+                    <View style={styles.teamsDisplayRow}>
+                      {/* Home */}
+                      <View style={styles.teamSide}>
+                        <TeamLogoItem name={game.homeTeam} logoUrl={game.homeTeamLogo} />
+                        <Text style={styles.teamSideName} numberOfLines={2}>
+                          {game.homeTeam}
+                        </Text>
+                      </View>
+
+                      {/* Kickoff time centered between the 2 teams (replaces VS) */}
+                      <View style={styles.vsBadge}>
+                        <Text style={styles.vsText}>
+                          {game.kickoffTime ? formatKickoffTime(game.kickoffTime) : 'VS'}
+                        </Text>
+                      </View>
+
+                      {/* Away */}
+                      <View style={styles.teamSide}>
+                        <TeamLogoItem name={game.awayTeam} logoUrl={game.awayTeamLogo} />
+                        <Text style={styles.teamSideName} numberOfLines={2}>
+                          {game.awayTeam}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.gameCardDivider} />
+
+                    {/* Predictions Section (Inline right next to "Prediction:") */}
+                    <View style={styles.predictionsContainer}>
+                      <Text style={styles.predictionsHeaderLabel}>
+                        {selections.length > 1 ? 'Predictions:' : 'Prediction:'}
+                      </Text>
+
+                      <View style={styles.chipsRow}>
+                        {selections.map((sel, sIdx) => (
+                          <View key={sIdx} style={styles.predictionChip}>
+                            {sel.category ? (
+                              <Text style={styles.predictionChipCategory}>
+                                {sel.category} ·{' '}
+                              </Text>
+                            ) : null}
+                            <Text style={styles.predictionChipLabel}>
+                              {sel.label}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+
+                    {/* Manual Real Outcome Selector Row */}
                     <View style={styles.outcomeSelectorRow}>
-                      <Text style={styles.outcomeSelectorLabel}>Real Outcome:</Text>
+                      <Text style={styles.outcomeSelectorLabel}>Real Outcome</Text>
 
                       <View style={styles.outcomeDropdownWrapper}>
                         <TouchableOpacity
@@ -861,121 +1000,10 @@ export const HistoryScreen: React.FC = () => {
                         )}
                       </View>
                     </View>
-
-                    {/* Teams row */}
-                    <View style={styles.teamsDisplayRow}>
-                      {/* Home */}
-                      <View style={styles.teamSide}>
-                        <TeamLogoItem name={game.homeTeam} logoUrl={game.homeTeamLogo} />
-                        <Text style={styles.teamSideName} numberOfLines={2}>
-                          {game.homeTeam}
-                        </Text>
-                      </View>
-
-                      {/* Kickoff time centered between the 2 teams (replaces VS) */}
-                      <View style={styles.vsBadge}>
-                        <Text style={styles.vsText}>
-                          {game.kickoffTime ? formatKickoffTime(game.kickoffTime) : 'VS'}
-                        </Text>
-                      </View>
-
-                      {/* Away */}
-                      <View style={styles.teamSide}>
-                        <TeamLogoItem name={game.awayTeam} logoUrl={game.awayTeamLogo} />
-                        <Text style={styles.teamSideName} numberOfLines={2}>
-                          {game.awayTeam}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Predictions Section (Inline right next to "Prediction:") */}
-                    <View style={styles.predictionsContainer}>
-                      <Text style={styles.predictionsHeaderLabel}>
-                        {selections.length > 1 ? 'Predictions:' : 'Prediction:'}
-                      </Text>
-
-                      <View style={styles.chipsRow}>
-                        {selections.map((sel, sIdx) => (
-                          <View key={sIdx} style={styles.predictionChip}>
-                            <Text style={styles.predictionChipCategory}>
-                              {sel.category ? `${sel.category}: ` : ''}
-                            </Text>
-                            <Text style={styles.predictionChipLabel}>
-                              {sel.label}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    </View>
                   </View>
                 );
               })}
             </ScrollView>
-
-            {/* Bottom Actions: Generate Recap Image, Watch Video, Delete, Share */}
-            {detailItem && (
-              <View style={styles.detailModalFooter}>
-                <TouchableOpacity
-                  style={styles.generateRecapBtn}
-                  onPress={() => handleOpenRecapImage(detailItem)}
-                  disabled={isGeneratingRecap}
-                >
-                  {isGeneratingRecap ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
-                    <>
-                      <Ionicons name="image-outline" size={18} color="#ffffff" style={{ marginRight: 6 }} />
-                      <Text style={styles.generateRecapBtnText}>📸 Generate Recap Image</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.watchVideoBtn}
-                  onPress={() => handleWatchVideo(detailItem)}
-                >
-                  <Ionicons name="play" size={18} color="#ffffff" style={{ marginRight: 6 }} />
-                  <Text style={styles.watchVideoBtnText}>Watch Video</Text>
-                </TouchableOpacity>
-
-                <View style={styles.detailModalBottomRow}>
-                  <TouchableOpacity
-                    style={styles.deleteHistoryBtn}
-                    onPress={() => handleDeleteSingle(detailItem)}
-                    disabled={isDeleting}
-                  >
-                    {isDeleting ? (
-                      <ActivityIndicator size="small" color="#ef4444" />
-                    ) : (
-                      <>
-                        <Ionicons name="trash-outline" size={18} color="#ef4444" style={{ marginRight: 6 }} />
-                        <Text style={styles.deleteHistoryBtnText}>Delete</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.shareVideoBtn}
-                    onPress={() => handleShareVideo(detailItem)}
-                    disabled={isSharing}
-                  >
-                    {isSharing ? (
-                      <ActivityIndicator size="small" color={THEME.colors.primary} />
-                    ) : (
-                      <>
-                        <Ionicons
-                          name="share-social-outline"
-                          size={18}
-                          color={THEME.colors.primary}
-                          style={{ marginRight: 6 }}
-                        />
-                        <Text style={styles.shareVideoBtnText}>Share</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
-                </View>
-              </View>
-            )}
         </View>
       )}
 
@@ -1327,6 +1355,61 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center'
   },
+  detailMenuBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#1e293b',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  detailMenuBtnActive: {
+    backgroundColor: '#334155',
+    borderWidth: 1,
+    borderColor: THEME.colors.primary
+  },
+  detailMenuBackdrop: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 20
+  },
+  detailMenuDropdown: {
+    position: 'absolute',
+    top: 62,
+    right: 16,
+    width: 220,
+    backgroundColor: '#111c33',
+    borderRadius: 14,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#334155',
+    zIndex: 30,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+    elevation: 12
+  },
+  detailMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14
+  },
+  detailMenuItemText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: THEME.colors.textPrimary
+  },
+  detailMenuItemTextDanger: {
+    color: '#ef4444'
+  },
+  detailMenuDivider: {
+    height: 1,
+    backgroundColor: '#1e293b',
+    marginVertical: 4,
+    marginHorizontal: 10
+  },
   detailModalTitleContainer: {
     flex: 1
   },
@@ -1348,11 +1431,25 @@ const styles = StyleSheet.create({
     gap: 14
   },
   gameCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 14,
-    padding: 14,
+    backgroundColor: '#111c33',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder
+    borderColor: '#1e293b',
+    borderLeftWidth: 4,
+    borderLeftColor: THEME.colors.primary
+  },
+  gameCardHit: {
+    borderLeftColor: '#22c55e'
+  },
+  gameCardMiss: {
+    borderLeftColor: '#ef4444'
+  },
+  gameCardDivider: {
+    height: 1,
+    backgroundColor: '#1e293b',
+    marginVertical: 12
   },
   gameCardTop: {
     flexDirection: 'row',
@@ -1385,30 +1482,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 14,
-    backgroundColor: '#0f172a',
-    padding: 10,
-    borderRadius: 10
+    paddingVertical: 4
   },
   teamSide: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4
+    paddingHorizontal: 6
   },
   gameTeamLogo: {
-    width: 38,
-    height: 38,
-    marginBottom: 6
+    width: 42,
+    height: 42,
+    marginBottom: 8
   },
   gameTeamLogoPlaceholder: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#334155',
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#334155',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 6
+    marginBottom: 8
   },
   gameTeamLogoText: {
     color: '#e2e8f0',
@@ -1418,34 +1514,36 @@ const styles = StyleSheet.create({
   teamSideName: {
     color: THEME.colors.textPrimary,
     fontSize: 13,
-    fontWeight: 'bold',
-    textAlign: 'center'
+    fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 17
   },
   vsBadge: {
-    backgroundColor: '#1e293b',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#334155'
+    borderColor: 'rgba(56, 189, 248, 0.35)',
+    marginHorizontal: 6
   },
   vsText: {
     color: THEME.colors.primary,
-    fontSize: 11,
-    fontWeight: 'bold'
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.4
   },
   predictionsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 2
+    gap: 10
   },
   predictionsHeaderLabel: {
-    color: THEME.colors.textSecondary,
+    color: '#94a3b8',
     fontSize: 11,
-    fontWeight: '600',
-    textTransform: 'uppercase'
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5
   },
   combinedPredictionBanner: {
     backgroundColor: 'rgba(56, 189, 248, 0.12)',
@@ -1469,12 +1567,12 @@ const styles = StyleSheet.create({
     gap: 6
   },
   predictionChip: {
-    backgroundColor: '#0f172a',
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: 'rgba(56, 189, 248, 0.32)',
     flexDirection: 'row',
     alignItems: 'center'
   },
@@ -1486,7 +1584,7 @@ const styles = StyleSheet.create({
   predictionChipLabel: {
     color: '#38bdf8',
     fontSize: 12,
-    fontWeight: 'bold'
+    fontWeight: '800'
   },
   detailModalFooter: {
     paddingHorizontal: 16,
@@ -1716,14 +1814,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 8,
-    marginBottom: 6,
-    paddingHorizontal: 4
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#1e293b'
   },
   outcomeSelectorLabel: {
     color: '#94a3b8',
-    fontSize: 12,
-    fontWeight: '600'
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5
   },
   outcomeDropdownWrapper: {
     position: 'relative',
