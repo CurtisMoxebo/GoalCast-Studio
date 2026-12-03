@@ -148,3 +148,18 @@ export function evaluateGroupStatusFromScores(games: ScoreEvaluatableGame[]): Ev
   if (statuses.every((s) => s === 'HIT')) return 'HIT';
   return 'PENDING';
 }
+
+/**
+ * Returns true strictly when the group has at least one game and EVERY game
+ * has both homeScore and awayScore set.
+ */
+export function areAllGameScoresSet(games: ScoreEvaluatableGame[]): boolean {
+  if (!Array.isArray(games) || games.length === 0) return false;
+  return games.every(
+    (g) =>
+      g.homeScore !== null &&
+      g.homeScore !== undefined &&
+      g.awayScore !== null &&
+      g.awayScore !== undefined
+  );
+}

@@ -10,8 +10,8 @@ import {
   BETTING_RULES,
   findBettingOptionByCode
 } from '../constants/bettingRules';
-import { videoComposer } from '../services/video/videoComposer';
 import { videoJobManager } from '../services/video/jobManager';
+import { videoPipelineRegistry } from '../services/video/pipelines/videoPipelineRegistry';
 import { getPreviousHitGameGroup } from '../services/predictions/previousHitService';
 import {
   evaluateGameStatusFromScore,
@@ -279,10 +279,11 @@ router.post('/preview', async (req: Request, res: Response): Promise<void> => {
       console.warn('[PredictionsRoute] DB save skipped (MariaDB might not be connected yet):', dbErr);
     }
 
-    // Launch video rendering in background
+    // Launch video rendering in background via unified VideoPipelineRegistry
     (async () => {
       try {
-        const result = await videoComposer.renderVideo({
+        const result = await videoPipelineRegistry.render({
+          type: 'PREDICTION',
           jobId,
           targetDate,
           games: mappedGames,

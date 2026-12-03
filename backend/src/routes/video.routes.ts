@@ -4,7 +4,11 @@ import path from 'path';
 import os from 'os';
 import { videoComposer } from '../services/video/videoComposer';
 import { videoJobManager } from '../services/video/jobManager';
+import { videoPipelineRegistry } from '../services/video/pipelines/videoPipelineRegistry';
+import { VideoValidationError } from '../services/video/pipelines/videoTypes';
+import { prisma } from '../db/prisma';
 import { getPreviousHitGameGroup } from '../services/predictions/previousHitService';
+import { evaluateGameStatusFromScore } from '../services/predictions/scoreEvaluator';
 import {
   DEFAULT_BACKGROUND_VIDEO,
   DEFAULT_BACKGROUND_AUDIO,
@@ -270,5 +274,131 @@ const handleTestRoute = async (req: Request, res: Response): Promise<void> => {
 
 router.post('/test', handleTestRoute);
 router.get('/test', handleTestRoute);
+
+/**
+ * GET /api/video/types
+ * Lists all registered video generation pipeline types
+ */
+router.get('/types', (_req: Request, res: Response): void => {
+  res.json({
+    success: true,
+    types: videoPipelineRegistry.listTypes()
+  });
+});
+
+/**
+ * POST /api/video/recap
+ * Generates a full recap video for a prediction group.
+ * Strictly requires EVERY game in the group to have both homeScore and awayScore set.
+ */
+router.post('/recap', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const {
+      groupId,
+      backgroundVideo = DEFAULT_BACKGROUND_VIDEO,
+      backgroundAudio = DEFAULT_BACKGROUND_AUDIO,
+      voiceActor = DEFAULT_VOICE_ACTOR,
+      customIntroSpeech = '',
+      thumbnailTimestamp = DEFAULT_THUMBNAIL_TIMESTAMP
+    } = req.body || {};
+
+    if (!groupId || typeof groupId !== 'string') {
+      res.status(400).json({ error: 'groupId is required to generate a recap video.' });
+      return;
+    }
+
+    const group = await prisma.predictionGroup.findUnique({
+      where: { id: groupId },
+      include: {
+        games: {
+          orderBy: { orderIndex: 'asc' },
+          include: { selections: true }
+        }
+      }
+    });
+
+    if (!group) {
+      res.status(404).json({ error: 'Prediction group not found.' });
+      return;
+    }
+
+    const jobId = `recap_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const targetDate = group.targetDate.toISOString().split('T')[0];
+
+    const recapGames = (group.games || []).map((g) => ({
+      homeTeam: g.homeTeam,
+      homeTeamLogo: g.homeTeamLogo || undefined,
+      awayTeam: g.awayTeam,
+      awayTeamLogo: g.awayTeamLogo || undefined,
+      competition: g.competition,
+      competitionLogo: g.competitionLogo || undefined,
+      kickoffTime: g.kickoffTime.toISOString(),
+      homeScore: g.homeScore,
+      awayScore: g.awayScore,
+      selections: (g.selections || []).map((s) => ({
+        code: s.code,
+        label: s.label,
+        spokenText: s.spokenText
+      })),
+      evaluatedStatus: evaluateGameStatusFromScore({
+        homeScore: g.homeScore,
+        awayScore: g.awayScore,
+        selections: g.selections || []
+      })
+    }));
+
+    const renderRequest = {
+      type: 'RECAP' as const,
+      jobId,
+      groupId: group.id,
+      targetDate,
+      games: recapGames,
+      backgroundVideo,
+      backgroundAudio,
+      voiceActor,
+      customIntroSpeech: typeof customIntroSpeech === 'string' ? customIntroSpeech.trim() : undefined,
+      thumbnailTimestamp: parseFloat(thumbnailTimestamp) || DEFAULT_THUMBNAIL_TIMESTAMP,
+      onProgress: (pct: number, msg: string) => {
+        videoJobManager.updateProgress(jobId, pct, msg);
+      }
+    };
+
+    // Synchronously validate preconditions (every game must have a score!) before queuing job
+    videoPipelineRegistry.validate(renderRequest);
+
+    videoJobManager.createJob(jobId);
+
+    // Launch recap video rendering in background
+    (async () => {
+      try {
+        const result = await videoPipelineRegistry.render(renderRequest);
+        videoJobManager.completeJob(jobId, result);
+      } catch (err: any) {
+        console.error('[VideoRecapRoute] Recap video render failed:', err);
+        videoJobManager.failJob(jobId, err?.message || 'Recap video rendering error');
+      }
+    })();
+
+    res.json({
+      success: true,
+      jobId,
+      groupId: group.id,
+      videoType: 'RECAP',
+      status: 'PREVIEW',
+      progressUrl: `/api/video/progress/${jobId}`,
+      downloadUrl: `/api/video/download/${jobId}`
+    });
+  } catch (error: any) {
+    if (error instanceof VideoValidationError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    console.error('[VideoRecapRoute] Error initiating recap video:', error);
+    res.status(500).json({
+      error: 'Failed to start recap video generation',
+      details: error?.message || 'Internal error'
+    });
+  }
+});
 
 export default router;

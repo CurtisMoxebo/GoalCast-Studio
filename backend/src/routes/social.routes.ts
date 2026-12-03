@@ -81,7 +81,7 @@ router.post('/schedule', async (req: Request, res: Response): Promise<void> => {
   console.log(`[SocialRoutes] 📦 Request Body:`, JSON.stringify(req.body, null, 2));
 
   try {
-    const { groupId, scheduledPostTime, isInstant, description, thumbnailTimestamp, platforms } = req.body;
+    const { groupId, jobId, scheduledPostTime, isInstant, description, thumbnailTimestamp, platforms } = req.body;
 
     if (!groupId) {
       console.warn('[SocialRoutes] ❌ Rejected: Missing groupId in request body.');
@@ -152,8 +152,9 @@ router.post('/schedule', async (req: Request, res: Response): Promise<void> => {
       console.warn('[SocialRoutes] ⚠️ DB access warning:', dbErr?.message);
     }
 
-    console.log(`[SocialRoutes] 🔎 Resolving video file path on disk for groupId="${groupId}"...`);
-    const videoPath = resolveVideoPath(groupId);
+    const videoLookupId = (typeof jobId === 'string' && jobId.trim()) ? jobId.trim() : groupId;
+    console.log(`[SocialRoutes] 🔎 Resolving video file path on disk for lookupId="${videoLookupId}" (groupId="${groupId}")...`);
+    const videoPath = resolveVideoPath(videoLookupId) || (videoLookupId !== groupId ? resolveVideoPath(groupId) : null);
     if (!videoPath || !fs.existsSync(videoPath)) {
       console.error(`[SocialRoutes] ❌ Video file NOT found on disk for groupId="${groupId}". Looked at: ${videoPath || 'none'}`);
       res.status(404).json({

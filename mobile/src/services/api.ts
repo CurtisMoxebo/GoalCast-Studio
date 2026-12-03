@@ -129,8 +129,31 @@ export class MobileApiService {
     return res.json();
   }
 
+  async generateRecapVideo(payload: {
+    groupId: string;
+    backgroundVideo: string;
+    backgroundAudio: string;
+    voiceActor: string;
+    customIntroSpeech?: string;
+    thumbnailTimestamp: number;
+    description?: string;
+    scheduledPostTime?: string;
+  }): Promise<{ jobId: string; groupId: string; videoType: 'RECAP'; status: string }> {
+    const res = await fetch(`${this.baseUrl}/api/video/recap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to start recap video generation');
+    }
+    return res.json();
+  }
+
   async scheduleSocialPost(payload: {
     groupId: string;
+    jobId?: string;
     scheduledPostTime?: string;
     isInstant?: boolean;
     description?: string;

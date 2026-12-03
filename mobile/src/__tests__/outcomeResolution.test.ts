@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mobileApi } from '../services/api';
 import {
+  areAllGameScoresSet,
   evaluateSelectionFromScore,
   evaluateGameStatusFromScore,
   evaluateGroupStatusFromScores
@@ -95,9 +96,26 @@ test('Mobile Score Evaluator: group status enforces 1 MISS = group MISS, ALL HIT
   );
 });
 
-test('Mobile Score API: exposes updateGameScore, fetchAiGroupScores, and recap URL', () => {
+test('Mobile Score API: exposes updateGameScore, fetchAiGroupScores, generateRecapVideo, and recap URL', () => {
   assert.equal(typeof mobileApi.updateGameScore, 'function');
   assert.equal(typeof mobileApi.fetchAiGroupScores, 'function');
+  assert.equal(typeof mobileApi.generateRecapVideo, 'function');
+
+  assert.equal(areAllGameScoresSet([]), false);
+  assert.equal(
+    areAllGameScoresSet([
+      { homeScore: 2, awayScore: 1, selections: [{ code: '1' }] },
+      { homeScore: null, awayScore: null, selections: [{ code: '1X' }] }
+    ]),
+    false
+  );
+  assert.equal(
+    areAllGameScoresSet([
+      { homeScore: 2, awayScore: 1, selections: [{ code: '1' }] },
+      { homeScore: 0, awayScore: 0, selections: [{ code: 'X' }] }
+    ]),
+    true
+  );
 
   const viewUrl = mobileApi.getRecapImageUrl('group_123');
   assert.ok(viewUrl.includes('/api/predictions/recap-image/group_123'));

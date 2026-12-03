@@ -103,6 +103,7 @@ interface PreviewModalProps {
   visible: boolean;
   jobId: string | null;
   groupId: string | null;
+  videoType?: 'PREDICTION' | 'RECAP';
   description: string;
   thumbnailTimestamp: number;
   scheduledPostTime?: string;
@@ -115,6 +116,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   visible,
   jobId,
   groupId,
+  videoType = 'PREDICTION',
   description,
   thumbnailTimestamp,
   scheduledPostTime,
@@ -250,7 +252,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           onPress: async () => {
             try {
               setIsProcessingAction(true);
-              if (groupId) {
+              if (groupId && videoType !== 'RECAP') {
                 await mobileApi.updatePredictionStatus(groupId, 'CANCELLED');
               }
               if (localVideoUri) {
@@ -277,7 +279,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const handleAcceptPress = async () => {
     try {
       setIsProcessingAction(true);
-      if (groupId) {
+      if (groupId && videoType !== 'RECAP') {
         await mobileApi.updatePredictionStatus(groupId, 'ACCEPTED');
         sessionStore.invalidateHistory();
       }
@@ -309,7 +311,10 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     if (!localVideoUri || isSavingToGallery) return;
     try {
       setIsSavingToGallery(true);
-      const filename = `goalcast_${groupId || jobId || Date.now()}.mp4`;
+      const filename =
+        videoType === 'RECAP'
+          ? `goalcast_recap_${groupId || jobId || Date.now()}.mp4`
+          : `goalcast_${groupId || jobId || Date.now()}.mp4`;
       await saveMediaToDevice({
         sourceUri: localVideoUri,
         filename,
@@ -380,6 +385,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
         try {
           const res = await mobileApi.scheduleSocialPost({
             groupId: targetGroupId,
+            jobId: jobId || undefined,
             scheduledPostTime: scheduledPostTime || undefined,
             isInstant,
             description,

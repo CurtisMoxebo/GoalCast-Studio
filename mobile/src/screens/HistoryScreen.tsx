@@ -19,7 +19,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { THEME } from '../constants/theme';
 import { Ionicons } from '@expo/vector-icons';
-import { HistoryItem } from '../types';
+import { HistoryItem, MediaAsset, VoiceOption, VideoSettings } from '../types';
+import { VideoSettingsWizard } from '../components/VideoSettingsWizard';
+import { PreviewModal } from '../components/PreviewModal';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
 import { sessionStore } from '../services/sessionStore';
@@ -27,6 +29,7 @@ import { saveMediaToDevice } from '../services/mediaDownload';
 import { sharePredictionVideo, shareMultiplePredictionVideos } from '../services/socialShare';
 import { formatCreationDateTime, formatKickoffTime } from '../utils/dateUtils';
 import {
+  areAllGameScoresSet,
   evaluateGameStatusFromScore,
   evaluateGroupStatusFromScores
 } from '../utils/scoreEvaluator';
@@ -113,6 +116,20 @@ export const HistoryScreen: React.FC = () => {
   const [isDetailMenuOpen, setIsDetailMenuOpen] = useState(false);
   const [isFetchingAiScores, setIsFetchingAiScores] = useState(false);
 
+  // Recap Video Wizard & Preview State (same flow as prediction video generation)
+  const [isRecapWizardActive, setIsRecapWizardActive] = useState(false);
+  const [availableVideos, setAvailableVideos] = useState<MediaAsset[]>([]);
+  const [availableAudio, setAvailableAudio] = useState<MediaAsset[]>([]);
+  const [availableVoices, setAvailableVoices] = useState<VoiceOption[]>([]);
+  const [isRecapVideoLoading, setIsRecapVideoLoading] = useState(false);
+  const [recapPreviewVisible, setRecapPreviewVisible] = useState(false);
+  const [recapPreviewJobId, setRecapPreviewJobId] = useState<string | null>(null);
+  const [recapPreviewDescription, setRecapPreviewDescription] = useState('');
+  const [recapPreviewThumbTime, setRecapPreviewThumbTime] = useState(5);
+  const [recapPreviewScheduledTime, setRecapPreviewScheduledTime] = useState<string | undefined>(
+    undefined
+  );
+
   const loadHistory = async (forceRefresh = false) => {
     if (!forceRefresh && sessionStore.hasHistory()) {
       setHistory(sessionStore.getHistory() || []);
@@ -147,8 +164,12 @@ export const HistoryScreen: React.FC = () => {
     if (!isSelectMode && !detailItem) return;
 
     const onBackPress = () => {
-      if (activeVideoUri || recapImageUri) {
+      if (activeVideoUri || recapImageUri || recapPreviewVisible) {
         return false; // Let active inner modal handle its own back press
+      }
+      if (isRecapWizardActive) {
+        setIsRecapWizardActive(false);
+        return true;
       }
       if (scoreModalGame) {
         setScoreModalGame(null);
@@ -175,7 +196,16 @@ export const HistoryScreen: React.FC = () => {
     );
 
     return () => subscription.remove();
-  }, [isSelectMode, detailItem, isDetailMenuOpen, scoreModalGame, activeVideoUri, recapImageUri]);
+  }, [
+    isSelectMode,
+    detailItem,
+    isDetailMenuOpen,
+    scoreModalGame,
+    isRecapWizardActive,
+    recapPreviewVisible,
+    activeVideoUri,
+    recapImageUri
+  ]);
 
   // --- Multi-select handlers ---
   const handleItemLongPress = (item: HistoryItem) => {
@@ -512,6 +542,59 @@ export const HistoryScreen: React.FC = () => {
     }
   };
 
+  // --- Recap Video Wizard & Generation Handlers ---
+  const handleOpenRecapVideoWizard = async (item: HistoryItem) => {
+    if (!areAllGameScoresSet(item.games || [])) {
+      Alert.alert(
+        'Scores Required',
+        'Please set the final score for every game in this group before generating a recap video.'
+      );
+      return;
+    }
+
+    triggerHaptic();
+    if (availableVideos.length === 0 || availableVoices.length === 0) {
+      mobileApi
+        .fetchMediaAssets()
+        .then((res) => {
+          setAvailableVideos(res.backgroundVideos || []);
+          setAvailableAudio(res.backgroundAudio || []);
+          setAvailableVoices(res.voices || []);
+        })
+        .catch((err) => console.warn('[HistoryScreen] Failed to load media assets:', err));
+    }
+
+    setIsRecapWizardActive(true);
+  };
+
+  const handleStartRecapVideoGeneration = async (settings: VideoSettings) => {
+    if (!detailItem) return;
+    setIsRecapVideoLoading(true);
+
+    try {
+      const res = await mobileApi.generateRecapVideo({
+        groupId: detailItem.id,
+        backgroundVideo: settings.backgroundVideo,
+        backgroundAudio: settings.backgroundAudio,
+        voiceActor: settings.voiceActor,
+        customIntroSpeech: settings.customIntroSpeech,
+        thumbnailTimestamp: settings.thumbnailTimestamp,
+        description: settings.description,
+        scheduledPostTime: settings.scheduledPostTime
+      });
+
+      setRecapPreviewJobId(res.jobId);
+      setRecapPreviewDescription(settings.description);
+      setRecapPreviewThumbTime(settings.thumbnailTimestamp);
+      setRecapPreviewScheduledTime(settings.scheduledPostTime);
+      setRecapPreviewVisible(true);
+    } catch (err: any) {
+      Alert.alert('Recap Video Failed', err?.message || 'Could not start recap video generation.');
+    } finally {
+      setIsRecapVideoLoading(false);
+    }
+  };
+
   // --- Recap Image Handlers ---
   const handleOpenRecapImage = async (item: HistoryItem) => {
     try {
@@ -756,6 +839,38 @@ export const HistoryScreen: React.FC = () => {
         />
       )}
         </>
+      ) : isRecapWizardActive && detailItem ? (
+        /* Full-Page Recap Video Options Wizard (Exact same page as prediction video options) */
+        <View style={styles.detailPageContainer}>
+          <VideoSettingsWizard
+            targetDate={(detailItem.targetDate || new Date().toISOString()).slice(0, 10)}
+            selectedMatchesCount={detailItem.games?.length || 0}
+            availableVideos={availableVideos}
+            availableAudio={availableAudio}
+            availableVoices={availableVoices}
+            onBack={() => setIsRecapWizardActive(false)}
+            onPreview={handleStartRecapVideoGeneration}
+            isLoading={isRecapVideoLoading}
+          />
+
+          <PreviewModal
+            visible={recapPreviewVisible}
+            jobId={recapPreviewJobId}
+            groupId={detailItem.id}
+            videoType="RECAP"
+            description={recapPreviewDescription}
+            thumbnailTimestamp={recapPreviewThumbTime}
+            scheduledPostTime={recapPreviewScheduledTime}
+            onModify={() => setRecapPreviewVisible(false)}
+            onCancelled={() => {
+              setRecapPreviewVisible(false);
+              setIsRecapWizardActive(false);
+            }}
+            onAccepted={() => {
+              // Keep modal open for sharing/downloading/posting, exact same as prediction flow
+            }}
+          />
+        </View>
       ) : (
         /* Full-Page Game Group Details View */
         <View style={styles.detailPageContainer}>
@@ -839,6 +954,39 @@ export const HistoryScreen: React.FC = () => {
                   <Ionicons name="sparkles-outline" size={18} color="#fbbf24" />
                   <Text style={styles.detailMenuItemText}>AI Fetch Scores</Text>
                 </TouchableOpacity>
+
+                {(() => {
+                  const allScoresSet = areAllGameScoresSet(detailItem.games || []);
+                  return (
+                    <TouchableOpacity
+                      style={[styles.detailMenuItem, !allScoresSet && styles.detailMenuItemDisabled]}
+                      onPress={() => {
+                        setIsDetailMenuOpen(false);
+                        handleOpenRecapVideoWizard(detailItem);
+                      }}
+                      disabled={!allScoresSet}
+                    >
+                      <Ionicons
+                        name="videocam-outline"
+                        size={18}
+                        color={allScoresSet ? '#38bdf8' : '#64748b'}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[
+                            styles.detailMenuItemText,
+                            !allScoresSet && { color: '#64748b' }
+                          ]}
+                        >
+                          Generate Recap Video
+                        </Text>
+                        {!allScoresSet && (
+                          <Text style={styles.detailMenuItemSubtext}>Set all scores first</Text>
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })()}
 
                 <TouchableOpacity
                   style={styles.detailMenuItem}
@@ -1528,6 +1676,14 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 12,
     paddingHorizontal: 14
+  },
+  detailMenuItemDisabled: {
+    opacity: 0.55
+  },
+  detailMenuItemSubtext: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 1
   },
   detailMenuItemText: {
     fontSize: 14,
