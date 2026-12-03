@@ -135,13 +135,24 @@ export const HistoryScreen: React.FC = () => {
     loadHistory(false);
   }, []);
 
-  // Exit select mode on hardware/system back press
+  // Handle hardware/system back press: close detail page or exit select mode
   useEffect(() => {
-    if (!isSelectMode) return;
+    if (!isSelectMode && !detailItem) return;
 
     const onBackPress = () => {
-      handleExitSelectMode();
-      return true; // Prevents default navigation / app close
+      if (activeVideoUri || recapImageUri) {
+        return false; // Let active inner modal handle its own back press
+      }
+      if (detailItem) {
+        setDetailItem(null);
+        setOpenDropdownGameId(null);
+        return true;
+      }
+      if (isSelectMode) {
+        handleExitSelectMode();
+        return true;
+      }
+      return false;
     };
 
     const subscription = BackHandler.addEventListener(
@@ -150,7 +161,7 @@ export const HistoryScreen: React.FC = () => {
     );
 
     return () => subscription.remove();
-  }, [isSelectMode]);
+  }, [isSelectMode, detailItem, activeVideoUri, recapImageUri]);
 
   // --- Multi-select handlers ---
   const handleItemLongPress = (item: HistoryItem) => {
@@ -544,8 +555,10 @@ export const HistoryScreen: React.FC = () => {
 
   return (
     <View style={styles.screen}>
-      {/* Header bar */}
-      {isSelectMode ? (
+      {!detailItem ? (
+        <>
+          {/* Header bar */}
+          {isSelectMode ? (
         <View style={[styles.header, styles.selectModeHeader]}>
           <TouchableOpacity
             onPress={handleExitSelectMode}
@@ -698,33 +711,30 @@ export const HistoryScreen: React.FC = () => {
           }}
         />
       )}
+        </>
+      ) : (
+        /* Full-Page Game Group Details View */
+        <View style={styles.detailPageContainer}>
+          {/* Page Header with Back Button */}
+          <View style={styles.detailPageHeader}>
+            <TouchableOpacity
+              style={styles.detailBackBtn}
+              onPress={() => {
+                setDetailItem(null);
+                setOpenDropdownGameId(null);
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="arrow-back" size={22} color={THEME.colors.textPrimary} />
+            </TouchableOpacity>
 
-      {/* Details Modal */}
-      <Modal
-        visible={detailItem !== null}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setDetailItem(null)}
-      >
-        <View style={styles.detailModalOverlay}>
-          <View style={styles.detailModalContent}>
-            {/* Modal Header */}
-            <View style={styles.detailModalHeader}>
-              <View style={styles.detailModalTitleContainer}>
-                <Text style={styles.detailModalTitle}>Prediction Details</Text>
-                {detailItem && (
-                  <Text style={styles.detailModalSubtitle}>
-                    {formatCreationDateTime(detailItem.createdAt || detailItem.targetDate)} • {detailItem.games?.length || 0} Games
-                  </Text>
-                )}
-              </View>
-              <TouchableOpacity
-                style={styles.detailModalCloseBtn}
-                onPress={() => setDetailItem(null)}
-              >
-                <Text style={styles.detailModalCloseText}>✕</Text>
-              </TouchableOpacity>
+            <View style={styles.detailModalTitleContainer}>
+              <Text style={styles.detailModalTitle}>Prediction Details</Text>
+              <Text style={styles.detailModalSubtitle}>
+                {formatCreationDateTime(detailItem.createdAt || detailItem.targetDate)} • {detailItem.games?.length || 0} Games
+              </Text>
             </View>
+          </View>
 
             {/* Overall Group Outcome Banner */}
             {detailItem && (() => {
@@ -769,35 +779,12 @@ export const HistoryScreen: React.FC = () => {
             >
               {detailItem?.games?.map((game, idx) => {
                 const selections = game.selections || [];
-                const formattedCombined = selections.map((s) => s.label).join(' & ');
                 const gameKey = game.id || `idx_${idx}`;
                 const outcomeVal = (game.realOutcome || 'PENDING').toUpperCase();
                 const isOpen = openDropdownGameId === gameKey;
 
                 return (
                   <View key={idx} style={styles.gameCard}>
-                    {/* Game header: match index & competition & time */}
-                    <View style={styles.gameCardTop}>
-                      <View style={styles.gameCardTopLeft}>
-                        <Text style={styles.gameCardIndex}>Game #{idx + 1}</Text>
-                        {game.competition ? (
-                          <View style={styles.competitionBadge}>
-                            <Text style={styles.competitionBadgeText} numberOfLines={1}>
-                              {game.competition}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-
-                      <View style={styles.gameCardTopRight}>
-                        {game.kickoffTime ? (
-                          <Text style={styles.gameKickoffTime}>
-                            {formatKickoffTime(game.kickoffTime)}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-
                     {/* Manual Real Outcome Dropbox Selector */}
                     <View style={styles.outcomeSelectorRow}>
                       <Text style={styles.outcomeSelectorLabel}>Real Outcome:</Text>
@@ -885,9 +872,11 @@ export const HistoryScreen: React.FC = () => {
                         </Text>
                       </View>
 
-                      {/* VS separator */}
+                      {/* Kickoff time centered between the 2 teams (replaces VS) */}
                       <View style={styles.vsBadge}>
-                        <Text style={styles.vsText}>VS</Text>
+                        <Text style={styles.vsText}>
+                          {game.kickoffTime ? formatKickoffTime(game.kickoffTime) : 'VS'}
+                        </Text>
                       </View>
 
                       {/* Away */}
@@ -899,22 +888,12 @@ export const HistoryScreen: React.FC = () => {
                       </View>
                     </View>
 
-                    {/* Predictions Section */}
+                    {/* Predictions Section (Inline right next to "Prediction:") */}
                     <View style={styles.predictionsContainer}>
                       <Text style={styles.predictionsHeaderLabel}>
                         {selections.length > 1 ? 'Predictions:' : 'Prediction:'}
                       </Text>
 
-                      {/* If multiple predictions, show combined banner */}
-                      {selections.length > 1 && (
-                        <View style={styles.combinedPredictionBanner}>
-                          <Text style={styles.combinedPredictionText}>
-                            {formattedCombined}
-                          </Text>
-                        </View>
-                      )}
-
-                      {/* Individual selections chips */}
                       <View style={styles.chipsRow}>
                         {selections.map((sel, sIdx) => (
                           <View key={sIdx} style={styles.predictionChip}>
@@ -997,9 +976,8 @@ export const HistoryScreen: React.FC = () => {
                 </View>
               </View>
             )}
-          </View>
         </View>
-      </Modal>
+      )}
 
       {/* Video Playback Modal */}
       <Modal
@@ -1325,56 +1303,45 @@ const styles = StyleSheet.create({
     fontWeight: 'bold'
   },
 
-  // --- Detail Modal ---
-  detailModalOverlay: {
+  // --- Detail Page (Full-Screen View) ---
+  detailPageContainer: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    justifyContent: 'flex-end'
+    backgroundColor: THEME.colors.background
   },
-  detailModalContent: {
-    backgroundColor: '#0f172a',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '90%',
-    paddingBottom: 24,
-    borderWidth: 1,
-    borderColor: THEME.colors.cardBorder
-  },
-  detailModalHeader: {
+  detailPageHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 20,
+    paddingHorizontal: 16,
+    paddingTop: 14,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderColor: THEME.colors.cardBorder
+    borderColor: THEME.colors.cardBorder,
+    backgroundColor: '#0f172a',
+    gap: 12
+  },
+  detailBackBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#1e293b',
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   detailModalTitleContainer: {
     flex: 1
   },
   detailModalTitle: {
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: 'bold',
     color: THEME.colors.textPrimary
   },
   detailModalSubtitle: {
     fontSize: 13,
     color: THEME.colors.textSecondary,
-    marginTop: 4
-  },
-  detailModalCloseBtn: {
-    padding: 8,
-    borderRadius: 20,
-    backgroundColor: '#1e293b'
-  },
-  detailModalCloseText: {
-    color: THEME.colors.textSecondary,
-    fontSize: 16,
-    fontWeight: 'bold'
+    marginTop: 2
   },
   detailModalScroll: {
-    maxHeight: Dimensions.get('window').height * 0.58
+    flex: 1
   },
   detailModalScrollContent: {
     padding: 16,
@@ -1468,13 +1435,16 @@ const styles = StyleSheet.create({
     fontWeight: 'bold'
   },
   predictionsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
     marginTop: 2
   },
   predictionsHeaderLabel: {
     color: THEME.colors.textSecondary,
     fontSize: 11,
     fontWeight: '600',
-    marginBottom: 6,
     textTransform: 'uppercase'
   },
   combinedPredictionBanner: {
@@ -1493,9 +1463,10 @@ const styles = StyleSheet.create({
     textAlign: 'center'
   },
   chipsRow: {
+    flex: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8
+    gap: 6
   },
   predictionChip: {
     backgroundColor: '#0f172a',
