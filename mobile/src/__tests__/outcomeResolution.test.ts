@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mobileApi } from '../services/api';
+import { buildRecapDefaultDescription } from '../utils/dateUtils';
 import {
   areAllGameScoresSet,
   evaluateSelectionFromScore,
@@ -120,4 +121,18 @@ test('Mobile Score API: exposes updateGameScore, fetchAiGroupScores, generateRec
   const viewUrl = mobileApi.getRecapImageUrl('group_123');
   assert.ok(viewUrl.includes('/api/predictions/recap-image/group_123'));
   assert.ok(!viewUrl.includes('download=1'));
+
+  // 2026-11-25 is a Wednesday -> #midweek
+  const midweekDesc = buildRecapDefaultDescription('2026-11-25');
+  assert.equal(
+    midweekDesc,
+    'Recap for the football predictions for Wednesday 25th November 2026 ⚽🔥\n#football #soccer #predictions #midweek #fyp'
+  );
+
+  // 2026-11-28 is a Saturday -> #weekend
+  const weekendDesc = buildRecapDefaultDescription('2026-11-28');
+  assert.equal(
+    weekendDesc,
+    'Recap for the football predictions for Saturday 28th November 2026 ⚽🔥\n#football #soccer #predictions #weekend #fyp'
+  );
 });

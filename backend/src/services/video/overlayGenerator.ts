@@ -1254,8 +1254,8 @@ export class OverlayGenerator {
 
   /**
    * Generate Recap Match Card Overlay (1080x1920 transparent canvas)
-   * Shows progress bar, competition, team logos & names, giant final score (e.g. 2 - 1),
-   * and our original prediction.
+   * Uses the EXACT same layout and styling as generateMatchCardOverlay in prediction videos,
+   * replacing the kickoff time in the center with the final score (e.g. "2 - 1").
    */
   async generateRecapMatchCardOverlay(
     game: OverlayGameData & { homeScore: number; awayScore: number },
@@ -1263,91 +1263,88 @@ export class OverlayGenerator {
     totalMatches: number,
     outputPath: string
   ): Promise<string> {
-    const [homeLogo, awayLogo] = await Promise.all([
-      teamLogoService.getLogoDataUri(game.homeTeam, game.homeTeamLogo),
-      teamLogoService.getLogoDataUri(game.awayTeam, game.awayTeamLogo)
+    const home = this.escapeXml(game.homeTeam);
+    const away = this.escapeXml(game.awayTeam);
+    const comp = this.escapeXml(game.competition);
+    const scoreText = `${game.homeScore} - ${game.awayScore}`;
+    const dateText = this.formatGameDateDisplay(game.kickoffTime);
+
+    const logoSize = 150;
+    const [homeLogoUri, awayLogoUri] = await Promise.all([
+      teamLogoService.getLogoDataUri(game.homeTeam, game.homeTeamLogo, logoSize),
+      teamLogoService.getLogoDataUri(game.awayTeam, game.awayTeamLogo, logoSize)
     ]);
 
-    const shortPick = (game.selections || [])
-      .map((s) => this.formatShortPrediction(s.code, s.label))
-      .join(' + ') || 'Pick';
+    const homeFontSize = home.length > 14 ? 24 : 29;
+    const awayFontSize = away.length > 14 ? 24 : 29;
 
-    // Segmented progress bar across top of card
-    const barTotalW = 780;
-    const barGap = 10;
-    const segW = (barTotalW - barGap * (totalMatches - 1)) / Math.max(1, totalMatches);
-    const progressSegs = Array.from({ length: totalMatches })
-      .map((_, i) => {
-        const x = 150 + i * (segW + barGap);
-        const fill = i <= matchIndex ? '#38bdf8' : 'rgba(148, 163, 184, 0.25)';
-        return `<rect x="${x.toFixed(1)}" y="646" width="${segW.toFixed(1)}" height="12" rx="6" fill="${fill}"/>`;
-      })
-      .join('');
-
-    const homeLogoSvg = homeLogo
-      ? `<image href="${homeLogo}" x="195" y="795" width="150" height="150" preserveAspectRatio="xMidYMid meet"/>`
-      : `<circle cx="270" cy="870" r="68" fill="#1e293b" stroke="#38bdf8" stroke-width="3"/><text x="270" y="886" fill="#ffffff" font-size="44" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">${this.escapeXml((game.homeTeam || 'H').slice(0, 2).toUpperCase())}</text>`;
-
-    const awayLogoSvg = awayLogo
-      ? `<image href="${awayLogo}" x="735" y="795" width="150" height="150" preserveAspectRatio="xMidYMid meet"/>`
-      : `<circle cx="810" cy="870" r="68" fill="#1e293b" stroke="#38bdf8" stroke-width="3"/><text x="810" y="886" fill="#ffffff" font-size="44" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">${this.escapeXml((game.awayTeam || 'A').slice(0, 2).toUpperCase())}</text>`;
-
-    const homeName = game.homeTeam.length > 16 ? `${game.homeTeam.slice(0, 15)}…` : game.homeTeam;
-    const awayName = game.awayTeam.length > 16 ? `${game.awayTeam.slice(0, 15)}…` : game.awayTeam;
-    const compName = (game.competition || 'Football').toUpperCase();
+    const safeTotal = Math.max(1, totalMatches);
+    const barTotalWidth = 900;
+    const barStartX = Math.round((1080 - barTotalWidth) / 2); // 90
+    const barGap = safeTotal > 1 ? Math.min(12, Math.floor(80 / safeTotal)) : 0;
+    const segWidth = Math.max(20, Math.floor((barTotalWidth - barGap * (safeTotal - 1)) / safeTotal));
+    const progressSegmentsSvg = Array.from({ length: safeTotal }, (_, idx) => {
+      const segNum = idx + 1;
+      const sx = barStartX + idx * (segWidth + barGap);
+      if (segNum < matchIndex) {
+        return `<rect x="${sx}" y="720" width="${segWidth}" height="12" rx="6" fill="#0369a1" stroke="#38bdf8" stroke-width="1"/>`;
+      }
+      if (segNum === matchIndex) {
+        return `<rect x="${sx}" y="718" width="${segWidth}" height="16" rx="8" fill="url(#activeSegGrad)" stroke="#7dd3fc" stroke-width="1.5"/>`;
+      }
+      return `<rect x="${sx}" y="720" width="${segWidth}" height="12" rx="6" fill="#1e293b" fill-opacity="0.72" stroke="#475569" stroke-width="1"/>`;
+    }).join('\n          ');
 
     const svg = `
       <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="recapMatchBg" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#0f172a" stop-opacity="0.94"/>
-            <stop offset="100%" stop-color="#020617" stop-opacity="0.97"/>
+          <linearGradient id="cardGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#0f172a" stop-opacity="0.84"/>
+            <stop offset="100%" stop-color="#020617" stop-opacity="0.84"/>
           </linearGradient>
-          <filter id="recapCardShadow" x="-10%" y="-10%" width="120%" height="120%">
-            <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#000000" flood-opacity="0.7"/>
+          <linearGradient id="activeSegGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#0369a1"/>
+          </linearGradient>
+          <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="120%">
+            <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#000000" flood-opacity="0.7"/>
           </filter>
         </defs>
 
-        <g filter="url(#recapCardShadow)">
-          <!-- Main Card -->
-          <rect x="90" y="610" width="900" height="585" rx="36" fill="url(#recapMatchBg)" stroke="rgba(56, 189, 248, 0.55)" stroke-width="3"/>
-
-          <!-- Progress Segments -->
-          ${progressSegs}
-
-          <!-- Match Counter & League -->
-          <text x="540" y="716" fill="#38bdf8" font-size="26" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="2">
-            GAME ${matchIndex + 1} OF ${totalMatches}  •  ${this.escapeXml(compName)}
+        <g filter="url(#cardShadow)">
+          <!-- 1. "MATCH X OF N" Pill (y=642 to 702) -->
+          <rect x="360" y="642" width="360" height="60" rx="30" fill="#0369a1" fill-opacity="0.85" stroke="#38bdf8" stroke-width="2.5"/>
+          <text x="540" y="682" fill="#ffffff" font-size="26" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="1">
+            MATCH ${matchIndex} OF ${totalMatches}
           </text>
 
-          <!-- Home Team -->
-          ${homeLogoSvg}
-          <text x="270" y="1004" fill="#f8fafc" font-size="33" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
-            ${this.escapeXml(homeName)}
+          <!-- 2. Segmented Match Progress Bar (y=718 to 734) -->
+          ${progressSegmentsSvg}
+
+          <!-- 3. Vertically Centered Game Section Box (height 290, y=750 to 1040) -->
+          <rect x="50" y="750" width="980" height="290" rx="36" fill="url(#cardGrad)" stroke="#38bdf8" stroke-width="3"/>
+
+          <!-- HOME TEAM (Left, centered at x=220) -->
+          <image href="${homeLogoUri}" x="145" y="786" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"/>
+          <text x="220" y="982" fill="#ffffff" font-size="${homeFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
+            ${home}
           </text>
 
-          <!-- Center Full-Time Score Box -->
-          <rect x="410" y="810" width="260" height="132" rx="26" fill="#020617" stroke="#38bdf8" stroke-width="3.5"/>
-          <text x="540" y="844" fill="#94a3b8" font-size="20" font-weight="800" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="2">FINAL SCORE</text>
-          <text x="540" y="920" fill="#ffffff" font-size="76" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
-            ${game.homeScore} - ${game.awayScore}
+          <!-- CENTER SECTION (Competition above, Final Score in middle replacing Time, Date under) -->
+          <text x="540" y="852" fill="#38bdf8" font-size="24" font-weight="800" font-family="Arial, sans-serif" text-anchor="middle">
+            🏆 ${comp}
+          </text>
+          <text x="540" y="912" fill="#ffffff" font-size="48" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="2">
+            ${scoreText}
+          </text>
+          <text x="540" y="952" fill="#94a3b8" font-size="22" font-weight="bold" font-family="Arial, sans-serif" text-anchor="middle">
+            ${dateText}
           </text>
 
-          <!-- Away Team -->
-          ${awayLogoSvg}
-          <text x="810" y="1004" fill="#f8fafc" font-size="33" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
-            ${this.escapeXml(awayName)}
-          </text>
-
-          <!-- Divider -->
-          <line x1="145" y1="1048" x2="935" y2="1048" stroke="rgba(148, 163, 184, 0.25)" stroke-width="2"/>
-
-          <!-- Original Prediction Row -->
-          <text x="540" y="1104" fill="#94a3b8" font-size="23" font-weight="800" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="2">
-            OUR PREDICTION
-          </text>
-          <text x="540" y="1158" fill="#38bdf8" font-size="40" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
-            ${this.escapeXml(shortPick)}
+          <!-- AWAY TEAM (Right, centered at x=860) -->
+          <image href="${awayLogoUri}" x="785" y="786" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"/>
+          <text x="860" y="982" fill="#ffffff" font-size="${awayFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
+            ${away}
           </text>
         </g>
       </svg>
@@ -1361,42 +1358,88 @@ export class OverlayGenerator {
 
   /**
    * Generate Recap Verdict Stamp Overlay (1080x1920 transparent canvas)
-   * Pops in on Beat 2 right below the Recap Match Card showing HIT (green) or MISS (red).
+   * Positioned at y=1060 right below the match card (matching generatePredictionOverlay),
+   * displaying the prediction label alongside HIT (green) or MISS (red).
    */
   async generateRecapVerdictStampOverlay(
     status: 'HIT' | 'MISS' | 'PENDING',
+    predictionLabel: string,
     outputPath: string
   ): Promise<string> {
     const isHit = status === 'HIT';
-    const gradStart = isHit ? '#22c55e' : '#ef4444';
-    const gradEnd = isHit ? '#15803d' : '#b91c1c';
-    const glowColor = isHit ? '#22c55e' : '#ef4444';
-    const label = isHit ? '✓  PREDICTION HIT!' : '✗  PREDICTION MISSED';
+    const gradStart = isHit ? '#065f46' : '#7f1d1d';
+    const gradMid = isHit ? '#047857' : '#b91c1c';
+    const gradEnd = isHit ? '#059669' : '#dc2626';
+    const strokeColor = isHit ? '#34d399' : '#f87171';
+    const prefix = isHit ? '✓' : '✗';
+    const suffix = isHit ? 'HIT' : 'MISS';
+    const text = this.escapeXml(`${prefix} ${predictionLabel} • ${suffix}`);
+
+    let fontSize = 40;
+    if (text.length > 42) {
+      fontSize = 24;
+    } else if (text.length > 32) {
+      fontSize = 28;
+    } else if (text.length > 24) {
+      fontSize = 34;
+    }
 
     const svg = `
       <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="verdictGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="${gradStart}"/>
-            <stop offset="100%" stop-color="${gradEnd}"/>
+          <linearGradient id="recapVerdictGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="${gradStart}" stop-opacity="0.96"/>
+            <stop offset="50%" stop-color="${gradMid}" stop-opacity="0.96"/>
+            <stop offset="100%" stop-color="${gradEnd}" stop-opacity="0.96"/>
           </linearGradient>
-          <filter id="verdictGlow" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="16" result="blur"/>
-            <feFlood flood-color="${glowColor}" flood-opacity="0.7" result="gColor"/>
-            <feComposite in="gColor" in2="blur" operator="in" result="softGlow"/>
-            <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.7" result="drop"/>
-            <feMerge>
-              <feMergeNode in="drop"/>
-              <feMergeNode in="softGlow"/>
-              <feMergeNode in="SourceGraphic"/>
-            </feMerge>
+          <filter id="recapVerdictShadow" x="-10%" y="-15%" width="120%" height="135%">
+            <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000000" flood-opacity="0.7"/>
           </filter>
         </defs>
 
-        <g filter="url(#verdictGlow)">
-          <rect x="200" y="1235" width="680" height="118" rx="59" fill="url(#verdictGrad)" stroke="#ffffff" stroke-width="5"/>
-          <text x="540" y="1312" fill="#ffffff" font-size="48" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="2.5">
-            ${this.escapeXml(label)}
+        <g filter="url(#recapVerdictShadow)">
+          <rect x="50" y="1060" width="980" height="108" rx="28" fill="url(#recapVerdictGrad)" stroke="${strokeColor}" stroke-width="3.5"/>
+          <text x="540" y="${Math.round(1060 + 54 + fontSize * 0.35)}" fill="#ffffff" font-size="${fontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
+            ${text}
+          </text>
+        </g>
+      </svg>
+    `;
+
+    const dir = path.dirname(outputPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    await sharp(Buffer.from(svg)).png().toFile(outputPath);
+    return outputPath;
+  }
+
+  /**
+   * Generate Miss Section Intro Banner Overlay (1080x1920 transparent canvas)
+   * Shown between HIT games and MISS games when a group has both hits and misses.
+   */
+  async generateMissSectionIntroOverlay(
+    missCount: number,
+    outputPath: string
+  ): Promise<string> {
+    const title = missCount === 1 ? 'NOW THE 1 MISS' : `NOW THE ${missCount} MISSES`;
+    const svg = `
+      <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="missIntroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#450a0a" stop-opacity="0.95"/>
+            <stop offset="100%" stop-color="#7f1d1d" stop-opacity="0.95"/>
+          </linearGradient>
+          <filter id="missIntroShadow" x="-15%" y="-15%" width="130%" height="130%">
+            <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#000000" flood-opacity="0.75"/>
+          </filter>
+        </defs>
+
+        <g filter="url(#missIntroShadow)">
+          <rect x="140" y="830" width="800" height="220" rx="36" fill="url(#missIntroGrad)" stroke="#f87171" stroke-width="4"/>
+          <text x="540" y="925" fill="#fecaca" font-size="28" font-weight="800" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="3">
+            FULL TRANSPARENCY
+          </text>
+          <text x="540" y="1002" fill="#ffffff" font-size="56" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="2">
+            ${this.escapeXml(title)}
           </text>
         </g>
       </svg>

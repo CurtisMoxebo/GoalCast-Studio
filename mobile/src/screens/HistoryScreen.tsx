@@ -845,6 +845,7 @@ export const HistoryScreen: React.FC = () => {
           <VideoSettingsWizard
             targetDate={(detailItem.targetDate || new Date().toISOString()).slice(0, 10)}
             selectedMatchesCount={detailItem.games?.length || 0}
+            videoType="RECAP"
             availableVideos={availableVideos}
             availableAudio={availableAudio}
             availableVoices={availableVoices}

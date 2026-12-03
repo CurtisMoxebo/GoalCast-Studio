@@ -73,8 +73,18 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
   }
 
   /**
+   * Orders games for recap presentation: all HIT games first, followed by MISS games.
+   */
+  public orderRecapGames<T extends { status: 'HIT' | 'MISS' | 'PENDING' }>(games: T[]): T[] {
+    const hits = games.filter((g) => g.status === 'HIT');
+    const misses = games.filter((g) => g.status !== 'HIT');
+    return [...hits, ...misses];
+  }
+
+  /**
    * Creative intro script announcing hits vs total, plus either congratulations (clean sweep)
    * or the exact number of misses.
+   * Uses lowercase "hit" / "miss" so TTS pronounces them as words instead of spelling letters.
    */
   public buildIntroSpeech(
     hitCount: number,
@@ -86,7 +96,7 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
     const prefix = custom ? `${custom}${/[.!?]$/.test(custom) ? '' : '!'} ` : '';
 
     if (totalCount > 0 && hitCount === totalCount) {
-      return `${prefix}Boom! ${hitCount} out of ${totalCount} predictions HIT! That is a 100 percent clean sweep! Huge congratulations to everyone who tailed this slip!`;
+      return `${prefix}Boom! ${hitCount} out of ${totalCount} predictions hit! That is a 100 percent clean sweep! Huge congratulations to everyone who tailed this slip!`;
     }
 
     const missWord = missCount === 1 ? 'miss' : 'misses';
@@ -94,7 +104,17 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       return `${prefix}Recap time! Zero out of ${totalCount} predictions hit today, with ${missCount} ${missWord}. Full transparency always, let's break down every single match!`;
     }
 
-    return `${prefix}Recap time! ${hitCount} out of ${totalCount} predictions HIT, with ${missCount} ${missWord}. Let's break down every single game one by one!`;
+    return `${prefix}Recap time! ${hitCount} out of ${totalCount} predictions hit, with ${missCount} ${missWord}. Let's start with our winning hits first!`;
+  }
+
+  /**
+   * Transition speech introducing the misses after all hit games have been presented.
+   */
+  public buildMissSectionIntroSpeech(missCount: number): string {
+    if (missCount === 1) {
+      return 'Now for full transparency, let us look at the 1 miss.';
+    }
+    return `Now for full transparency, let us look at the ${missCount} misses.`;
   }
 
   /**
@@ -109,7 +129,7 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
   }
 
   /**
-   * Beat 2 spoken line for a single game: prediction + HIT/MISS verdict.
+   * Beat 2 spoken line for a single game: prediction + hit/miss verdict (lowercase for natural TTS).
    */
   public buildGameVerdictSpeech(game: RecapPreparedGame): string {
     const selections = game.selections || [];
@@ -119,9 +139,9 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
         : 'our pick';
 
     if (game.status === 'HIT') {
-      return `Our prediction was ${pickText}, and that is a massive HIT!`;
+      return `Our prediction was ${pickText}, and that is a massive hit!`;
     }
-    return `Our prediction was ${pickText}, and unfortunately that one is a MISS.`;
+    return `Our prediction was ${pickText}, and unfortunately that one is a miss.`;
   }
 
   /**
@@ -146,8 +166,8 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
     const workDir = path.join(os.tmpdir(), 'goalcast_render', input.jobId);
     if (!fs.existsSync(workDir)) fs.mkdirSync(workDir, { recursive: true });
 
-    // Prepare evaluated games
-    const preparedGames: RecapPreparedGame[] = input.games.map((g) => {
+    // Prepare evaluated games, ordered with all HIT games first, then MISS games
+    const evaluatedGames: RecapPreparedGame[] = input.games.map((g) => {
       const homeScore = g.homeScore as number;
       const awayScore = g.awayScore as number;
       const status =
@@ -165,11 +185,14 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
         status
       };
     });
+    const preparedGames = this.orderRecapGames(evaluatedGames);
 
     const totalCount = preparedGames.length;
     const hitCount = preparedGames.filter((g) => g.status === 'HIT').length;
     const missCount = totalCount - hitCount;
     const isAllHit = totalCount > 0 && hitCount === totalCount;
+    const hasMissSectionIntro = hitCount > 0 && missCount > 0;
+    const missSectionInsertIndex = hasMissSectionIntro ? hitCount : -1;
 
     const tts = getTTSService();
     const voice = input.voiceActor || DEFAULT_VOICE_ACTOR;
@@ -195,6 +218,17 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       speed: ttsSpeed,
       outputFilePath: path.join(workDir, 'recap_trans.wav')
     });
+
+    let missIntroText = '';
+    let missIntroSpeech: { filePath: string; durationSeconds: number } | null = null;
+    if (hasMissSectionIntro) {
+      missIntroText = this.buildMissSectionIntroSpeech(missCount);
+      missIntroSpeech = await tts.generateSpeech(missIntroText, {
+        voice,
+        speed: ttsSpeed,
+        outputFilePath: path.join(workDir, 'recap_miss_intro.wav')
+      });
+    }
 
     const matchScenes: {
       game: RecapPreparedGame;
@@ -284,16 +318,27 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
     const subscribeCalloutPng = path.join(workDir, 'recap_subscribe_callout.png');
     await overlayGenerator.generateSubscribeCalloutOverlay(subscribeCalloutPng);
 
+    let missSectionIntroPng: string | undefined;
+    if (hasMissSectionIntro) {
+      missSectionIntroPng = path.join(workDir, 'recap_miss_section_intro.png');
+      await overlayGenerator.generateMissSectionIntroOverlay(missCount, missSectionIntroPng);
+    }
+
     for (let i = 0; i < matchScenes.length; i++) {
       const m = matchScenes[i];
       await overlayGenerator.generateRecapMatchCardOverlay(
         m.game,
-        i,
+        i + 1,
         matchScenes.length,
         m.cardPngPath
       );
+      const predLabel =
+        (m.game.selections || [])
+          .map((s) => overlayGenerator.formatShortPrediction(s.code, s.label))
+          .join(' + ') || 'Pick';
       await overlayGenerator.generateRecapVerdictStampOverlay(
         m.game.status,
+        predLabel,
         m.verdictPngPath
       );
     }
@@ -301,9 +346,13 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
     // 3. Timeline & Karaoke Subtitles
     const introDuration = Math.max(introSpeech.durationSeconds + 0.9, 3.6);
     const transDuration = Math.max(transSpeech.durationSeconds + 0.4, 2.0);
+    const missIntroDuration = missIntroSpeech
+      ? Math.max(missIntroSpeech.durationSeconds + 0.6, 2.0)
+      : 0;
     const outroDuration = Math.max(outroSpeech.durationSeconds + 1.0, 2.8);
     const matchesTotalDuration = matchScenes.reduce((acc, s) => acc + s.sceneDuration, 0);
-    const totalDuration = introDuration + transDuration + matchesTotalDuration + outroDuration;
+    const totalDuration =
+      introDuration + transDuration + matchesTotalDuration + missIntroDuration + outroDuration;
 
     const subtitleSegments: { text: string; start: number; end: number }[] = [];
     let subOffset = 0.3;
@@ -321,7 +370,17 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
     });
     subOffset += transDuration;
 
-    for (const m of matchScenes) {
+    for (let i = 0; i < matchScenes.length; i++) {
+      if (i === missSectionInsertIndex && missIntroSpeech) {
+        subtitleSegments.push({
+          text: missIntroText,
+          start: subOffset + 0.2,
+          end: subOffset + 0.2 + missIntroSpeech.durationSeconds
+        });
+        subOffset += missIntroDuration;
+      }
+
+      const m = matchScenes[i];
       subtitleSegments.push({
         text: m.scoreText,
         start: subOffset + 0.35,
@@ -359,6 +418,9 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       celebrationSfxPath: soundEffects.celebration,
       transAudioPath: transSpeech.filePath,
       transDuration,
+      missIntroAudioPath: missIntroSpeech?.filePath,
+      missIntroDuration,
+      missSectionInsertIndex,
       dingPath: soundEffects.ding,
       swooshPath: soundEffects.swoosh,
       matchScenes: matchScenes.map((m) => ({
@@ -386,6 +448,9 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       likeCalloutPng,
       subscribeCalloutPng,
       transDuration,
+      missSectionIntroPng,
+      missIntroDuration,
+      missSectionInsertIndex,
       matchScenes: matchScenes.map((m) => ({
         cardPngPath: m.cardPngPath,
         verdictPngPath: m.verdictPngPath,
@@ -429,6 +494,9 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
     celebrationSfxPath?: string;
     transAudioPath: string;
     transDuration: number;
+    missIntroAudioPath?: string;
+    missIntroDuration: number;
+    missSectionInsertIndex: number;
     dingPath?: string;
     swooshPath: string;
     matchScenes: {
@@ -466,6 +534,20 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       if (hasDing) {
         transDingIdx = inputCount++;
         command.input(params.dingPath!);
+      }
+
+      let missIntroVoiceIdx = -1;
+      let missIntroSwooshIdx = -1;
+      if (
+        params.missSectionInsertIndex >= 0 &&
+        params.missIntroDuration > 0 &&
+        params.missIntroAudioPath &&
+        fs.existsSync(params.missIntroAudioPath)
+      ) {
+        missIntroVoiceIdx = inputCount++;
+        command.input(params.missIntroAudioPath);
+        missIntroSwooshIdx = inputCount++;
+        command.input(params.swooshPath);
       }
 
       const matchInputs: {
@@ -537,8 +619,20 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       }
       currentOffset += params.transDuration;
 
-      // Per-game scenes
+      // Per-game scenes (with optional Miss Section Intro right before the first miss)
       for (let i = 0; i < params.matchScenes.length; i++) {
+        if (i === params.missSectionInsertIndex && missIntroVoiceIdx >= 0) {
+          const missSwooshMs = Math.round(currentOffset * 1000);
+          const missVoiceMs = Math.round((currentOffset + 0.2) * 1000);
+          filterSteps.push(
+            `[${missIntroSwooshIdx}:a]volume=0.95,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${missSwooshMs}|${missSwooshMs},apad=whole_len=${wholeSamples}[miss_intro_swoosh]`
+          );
+          filterSteps.push(
+            `[${missIntroVoiceIdx}:a]volume=1.5,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${missVoiceMs}|${missVoiceMs},apad=whole_len=${wholeSamples}[miss_intro_v]`
+          );
+          currentOffset += params.missIntroDuration;
+        }
+
         const m = params.matchScenes[i];
         const mi = matchInputs[i];
 
@@ -580,6 +674,7 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       if (celebSfxIdx >= 0) mixInputs.push('[celeb_sfx]');
       mixInputs.push('[trans_v]');
       if (transDingIdx >= 0) mixInputs.push('[trans_ding]');
+      if (missIntroVoiceIdx >= 0) mixInputs.push('[miss_intro_swoosh]', '[miss_intro_v]');
       for (let i = 0; i < params.matchScenes.length; i++) {
         mixInputs.push(
           `[card_swoosh_${i}]`,
@@ -615,6 +710,9 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
     likeCalloutPng: string;
     subscribeCalloutPng: string;
     transDuration: number;
+    missSectionIntroPng?: string;
+    missIntroDuration: number;
+    missSectionInsertIndex: number;
     matchScenes: {
       cardPngPath: string;
       verdictPngPath: string;
@@ -655,6 +753,17 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       if (fs.existsSync(params.subscribeCalloutPng)) {
         subscribeCalloutInputIdx = overlayInputIdx++;
         command.input(params.subscribeCalloutPng);
+      }
+
+      let missIntroInputIdx = -1;
+      if (
+        params.missSectionInsertIndex >= 0 &&
+        params.missIntroDuration > 0 &&
+        params.missSectionIntroPng &&
+        fs.existsSync(params.missSectionIntroPng)
+      ) {
+        missIntroInputIdx = overlayInputIdx++;
+        command.input(params.missSectionIntroPng);
       }
 
       const matchCardIndices: number[] = [];
@@ -712,6 +821,16 @@ export class RecapVideoPipeline implements IVideoPipeline<RecapVideoRenderInput>
       let midwaySubscribeStart = -1;
 
       for (let i = 0; i < params.matchScenes.length; i++) {
+        if (i === params.missSectionInsertIndex && missIntroInputIdx >= 0) {
+          const missStart = currentTime;
+          const missEnd = missStart + params.missIntroDuration;
+          filters.push(
+            `${lastVideoStage}[${missIntroInputIdx}:v]overlay=x='if(lt(t,${missStart + 0.35}), -w + w*(t-${missStart})/0.35, if(gt(t,${missEnd - 0.3}), (w*(t-(${missEnd - 0.3}))/0.3)*-1, (W-w)/2))':y='(H-h)/2':enable='between(t,${missStart},${missEnd})'[v_miss_intro]`
+          );
+          lastVideoStage = '[v_miss_intro]';
+          currentTime = missEnd;
+        }
+
         const m = params.matchScenes[i];
         const cardIdx = matchCardIndices[i];
         const verdictIdx = matchVerdictIndices[i];

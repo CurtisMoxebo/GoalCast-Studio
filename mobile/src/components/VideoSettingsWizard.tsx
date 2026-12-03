@@ -31,12 +31,13 @@ import {
 import { mobileApi } from '../services/api';
 import { PersistedVideoSettings } from '../services/draftStorage';
 import { MediaAsset, VoiceOption, VideoSettings } from '../types';
-import { formatOrdinalDate } from '../utils/dateUtils';
+import { formatOrdinalDate, buildRecapDefaultDescription } from '../utils/dateUtils';
 import { triggerHaptic } from '../utils/haptics';
 
 interface VideoSettingsWizardProps {
   targetDate: string;
   selectedMatchesCount: number;
+  videoType?: 'PREDICTION' | 'RECAP';
   availableVideos: MediaAsset[];
   availableAudio: MediaAsset[];
   availableVoices: VoiceOption[];
@@ -268,6 +269,7 @@ const useDragToDismiss = (isOpen: boolean, onClose: () => void) => {
 export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
   targetDate,
   selectedMatchesCount,
+  videoType = 'PREDICTION',
   availableVideos,
   availableAudio,
   availableVoices,
@@ -280,7 +282,10 @@ export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
   const insets = useSafeAreaInsets();
   const scrollViewRef = useRef<any>(null);
   const formattedDate = formatOrdinalDate(targetDate);
-  const defaultDesc = `Football predictions for ${formattedDate} ⚽🔥\n#football #soccer #predictions #fyp`;
+  const defaultDesc =
+    videoType === 'RECAP'
+      ? buildRecapDefaultDescription(targetDate)
+      : `Football predictions for ${formattedDate} ⚽🔥\n#football #soccer #predictions #fyp`;
 
   const [selectedVideo, setSelectedVideo] = useState(
     initialSettings?.backgroundVideo || availableVideos[0]?.filename || DEFAULT_BACKGROUND_VIDEO

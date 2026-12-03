@@ -86,14 +86,30 @@ test('RecapVideoPipeline.validate: accepts group when every game has valid non-n
   );
 });
 
-test('RecapVideoPipeline script builders: clean sweep congratulates; partial hit states miss count', () => {
+test('RecapVideoPipeline script builders: clean sweep congratulates; lowercase hit/miss for natural TTS; hits ordered before misses', () => {
   const sweepIntro = recapVideoPipeline.buildIntroSpeech(4, 4, 0);
   assert.match(sweepIntro, /4 out of 4/);
   assert.match(sweepIntro, /congratulations/i);
+  assert.ok(!/\bHIT\b/.test(sweepIntro), 'Should use lowercase "hit" so TTS does not spell H-I-T');
 
   const partialIntro = recapVideoPipeline.buildIntroSpeech(3, 5, 2);
   assert.match(partialIntro, /3 out of 5/);
   assert.match(partialIntro, /2 misses/i);
+  assert.ok(!/\bHIT\b/.test(partialIntro), 'Should use lowercase "hit" so TTS does not spell H-I-T');
+
+  assert.match(recapVideoPipeline.buildMissSectionIntroSpeech(1), /1 miss\b/);
+  assert.match(recapVideoPipeline.buildMissSectionIntroSpeech(2), /2 misses\b/);
+
+  const ordered = recapVideoPipeline.orderRecapGames([
+    { id: 'm1', status: 'MISS' as const },
+    { id: 'h1', status: 'HIT' as const },
+    { id: 'm2', status: 'MISS' as const },
+    { id: 'h2', status: 'HIT' as const }
+  ]);
+  assert.deepEqual(
+    ordered.map((g) => g.id),
+    ['h1', 'h2', 'm1', 'm2']
+  );
 
   const scoreLine = recapVideoPipeline.buildGameScoreSpeech(0, {
     homeTeam: 'Arsenal',
@@ -118,7 +134,8 @@ test('RecapVideoPipeline script builders: clean sweep congratulates; partial hit
     status: 'HIT',
     selections: [{ code: 'BTTS_YES', label: 'BTTS Yes', spokenText: 'Both teams to score' }]
   });
-  assert.match(hitVerdict, /HIT/i);
+  assert.match(hitVerdict, /\bhit\b/);
+  assert.ok(!/\bHIT\b/.test(hitVerdict), 'Should use lowercase "hit" for TTS');
 
   const missVerdict = recapVideoPipeline.buildGameVerdictSpeech({
     homeTeam: 'Arsenal',
@@ -130,5 +147,6 @@ test('RecapVideoPipeline script builders: clean sweep congratulates; partial hit
     status: 'MISS',
     selections: [{ code: 'BTTS_YES', label: 'BTTS Yes', spokenText: 'Both teams to score' }]
   });
-  assert.match(missVerdict, /MISS/i);
+  assert.match(missVerdict, /\bmiss\b/);
+  assert.ok(!/\bMISS\b/.test(missVerdict), 'Should use lowercase "miss" for TTS');
 });

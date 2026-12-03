@@ -197,3 +197,21 @@ export function formatCreationDateTime(isoString: string): string {
     return isoString;
   }
 }
+
+/**
+ * Builds the default social description for a recap video:
+ * "Recap for the football predictions for {date} ⚽🔥\n#football #soccer #predictions {#midweek|#weekend} #fyp"
+ * Uses #midweek for Monday–Thursday and #weekend for Friday–Sunday.
+ */
+export function buildRecapDefaultDescription(dateStr: string): string {
+  const cleanDate = (dateStr || '').slice(0, 10);
+  const formattedDate = formatOrdinalDate(cleanDate);
+  let dayTag = '#weekend';
+  const match = cleanDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) {
+    const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    const dayOfWeek = d.getDay(); // 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
+    dayTag = dayOfWeek >= 1 && dayOfWeek <= 4 ? '#midweek' : '#weekend';
+  }
+  return `Recap for the football predictions for ${formattedDate} ⚽🔥\n#football #soccer #predictions ${dayTag} #fyp`;
+}
