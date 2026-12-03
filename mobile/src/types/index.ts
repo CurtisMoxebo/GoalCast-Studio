@@ -77,7 +77,8 @@ export interface HistoryItem {
     competition?: string;
     kickoffTime?: string;
     reason?: string | null;
-    realOutcome?: 'PENDING' | 'HIT' | 'MISS';
+    homeScore?: number | null;
+    awayScore?: number | null;
     selections: {
       code: string;
       label: string;

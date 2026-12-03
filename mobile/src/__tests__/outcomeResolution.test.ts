@@ -1,117 +1,105 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HistoryItem } from '../types';
 import { mobileApi } from '../services/api';
+import {
+  evaluateSelectionFromScore,
+  evaluateGameStatusFromScore,
+  evaluateGroupStatusFromScores
+} from '../utils/scoreEvaluator';
 
-/**
- * Mobile Group Outcome Evaluation Helper (mirrors logic in HistoryScreen)
- */
-function evaluateGroupOutcome(item: HistoryItem): 'HIT' | 'MISS' | 'PENDING' {
-  if (item.groupOutcome === 'HIT' || item.groupOutcome === 'MISS' || item.groupOutcome === 'PENDING') {
-    return item.groupOutcome;
-  }
-  const games = item.games || [];
-  // Strict rule: if at least 1 miss, whole group is miss
-  if (games.some((g) => g.realOutcome === 'MISS')) return 'MISS';
-  // If all games hit and > 0 games, group is hit
-  if (games.length > 0 && games.every((g) => g.realOutcome === 'HIT')) return 'HIT';
-  return 'PENDING';
-}
-
-test('Mobile Outcome: evaluateGroupOutcome strictly enforces 1 miss = group miss', () => {
-  const itemWithOneMiss: HistoryItem = {
-    id: 'grp_1',
-    status: 'ACCEPTED',
-    targetDate: '2026-11-22',
-    description: 'Test group',
-    createdAt: new Date().toISOString(),
-    games: [
-      {
-        homeTeam: 'Arsenal',
-        awayTeam: 'Chelsea',
-        realOutcome: 'HIT',
-        selections: [{ code: '1', label: 'Arsenal Win' }]
-      },
-      {
-        homeTeam: 'Real Madrid',
-        awayTeam: 'Barcelona',
-        realOutcome: 'MISS',
-        selections: [{ code: '1', label: 'Real Madrid Win' }]
-      },
-      {
-        homeTeam: 'Liverpool',
-        awayTeam: 'Man City',
-        realOutcome: 'PENDING',
-        selections: [{ code: 'BTTS', label: 'Both Teams to Score' }]
-      }
-    ]
-  };
-
-  // Even though 1 game is HIT and 1 game is PENDING, 1 MISS means the whole group is MISS
-  assert.equal(evaluateGroupOutcome(itemWithOneMiss), 'MISS');
+test('Mobile Score Evaluator: missing score always evaluates to PENDING', () => {
+  assert.equal(
+    evaluateGameStatusFromScore({
+      homeScore: null,
+      awayScore: null,
+      selections: [{ code: 'BTTS_YES', label: 'Both Teams to Score - Yes' }]
+    }),
+    'PENDING'
+  );
+  assert.equal(
+    evaluateGameStatusFromScore({
+      homeScore: 2,
+      awayScore: null,
+      selections: [{ code: '1', label: 'Home Win' }]
+    }),
+    'PENDING'
+  );
 });
 
-test('Mobile Outcome: evaluateGroupOutcome returns HIT only when all games are HIT', () => {
-  const itemAllHit: HistoryItem = {
-    id: 'grp_2',
-    status: 'ACCEPTED',
-    targetDate: '2026-11-22',
-    description: 'Winning group',
-    createdAt: new Date().toISOString(),
-    games: [
-      {
-        homeTeam: 'Arsenal',
-        awayTeam: 'Chelsea',
-        realOutcome: 'HIT',
-        selections: [{ code: '1', label: 'Arsenal Win' }]
-      },
-      {
-        homeTeam: 'Milan',
-        awayTeam: 'Inter',
-        realOutcome: 'HIT',
-        selections: [{ code: 'BTTS', label: 'Both Teams to Score' }]
-      }
-    ]
-  };
+test('Mobile Score Evaluator: BTTS, Team Goals, Total Goals, 1X2, Double Chance, and DNB', () => {
+  // BTTS
+  assert.equal(evaluateSelectionFromScore('BTTS_YES', 2, 5), 'HIT');
+  assert.equal(evaluateSelectionFromScore('BTTS_YES', 5, 0), 'MISS');
+  assert.equal(evaluateSelectionFromScore('BTTS_NO', 5, 0), 'HIT');
+  assert.equal(evaluateSelectionFromScore('BTTS_NO', 2, 1), 'MISS');
 
-  assert.equal(evaluateGroupOutcome(itemAllHit), 'HIT');
+  // Team goals Over/Under (e.g. team to score at least 1.5 goals -> >= 2 goals)
+  assert.equal(evaluateSelectionFromScore('HOME_OVER_1.5_GOALS', 2, 0), 'HIT');
+  assert.equal(evaluateSelectionFromScore('HOME_OVER_1.5_GOALS', 1, 0), 'MISS');
+  assert.equal(evaluateSelectionFromScore('AWAY_OVER_1.5_GOALS', 1, 2), 'HIT');
+  assert.equal(evaluateSelectionFromScore('AWAY_OVER_1.5_GOALS', 1, 1), 'MISS');
+  assert.equal(evaluateSelectionFromScore('HOME_UNDER_1.5_GOALS', 1, 2), 'HIT');
+  assert.equal(evaluateSelectionFromScore('HOME_UNDER_1.5_GOALS', 2, 2), 'MISS');
+
+  // Total match goals Over/Under
+  assert.equal(evaluateSelectionFromScore('OVER_2.5_GOALS', 2, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('OVER_2.5_GOALS', 1, 1), 'MISS');
+  assert.equal(evaluateSelectionFromScore('UNDER_2.5_GOALS', 1, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('UNDER_2.5_GOALS', 3, 0), 'MISS');
+
+  // Match result (1X2)
+  assert.equal(evaluateSelectionFromScore('1', 2, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('1', 1, 1), 'MISS');
+  assert.equal(evaluateSelectionFromScore('X', 1, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('2', 0, 2), 'HIT');
+
+  // Double Chance (1X, X2, 12)
+  assert.equal(evaluateSelectionFromScore('1X', 1, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('1X', 0, 1), 'MISS');
+  assert.equal(evaluateSelectionFromScore('X2', 2, 2), 'HIT');
+  assert.equal(evaluateSelectionFromScore('12', 2, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('12', 0, 0), 'MISS');
+
+  // Draw No Bet (Tie No Bet)
+  assert.equal(evaluateSelectionFromScore('1 DNB', 2, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('1 DNB', 1, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('1 DNB', 0, 1), 'MISS');
+  assert.equal(evaluateSelectionFromScore('2 DNB', 1, 2), 'HIT');
+  assert.equal(evaluateSelectionFromScore('2 DNB', 2, 0), 'MISS');
 });
 
-test('Mobile Outcome: evaluateGroupOutcome returns PENDING when games pending and zero misses', () => {
-  const itemPending: HistoryItem = {
-    id: 'grp_3',
-    status: 'ACCEPTED',
-    targetDate: '2026-11-22',
-    description: 'Pending group',
-    createdAt: new Date().toISOString(),
-    games: [
-      {
-        homeTeam: 'Arsenal',
-        awayTeam: 'Chelsea',
-        realOutcome: 'HIT',
-        selections: [{ code: '1', label: 'Arsenal Win' }]
-      },
-      {
-        homeTeam: 'Juventus',
-        awayTeam: 'Roma',
-        realOutcome: 'PENDING',
-        selections: [{ code: '1X', label: 'Juventus or Draw' }]
-      }
-    ]
-  };
+test('Mobile Score Evaluator: group status enforces 1 MISS = group MISS, ALL HIT = group HIT', () => {
+  assert.equal(
+    evaluateGroupStatusFromScores([
+      { homeScore: 2, awayScore: 1, selections: [{ code: '1' }] },
+      { homeScore: 5, awayScore: 0, selections: [{ code: 'BTTS_YES' }] }, // MISS
+      { homeScore: null, awayScore: null, selections: [{ code: '1X' }] } // PENDING
+    ]),
+    'MISS'
+  );
 
-  assert.equal(evaluateGroupOutcome(itemPending), 'PENDING');
+  assert.equal(
+    evaluateGroupStatusFromScores([
+      { homeScore: 2, awayScore: 1, selections: [{ code: '1' }] },
+      { homeScore: 2, awayScore: 5, selections: [{ code: 'BTTS_YES' }] }
+    ]),
+    'HIT'
+  );
+
+  assert.equal(
+    evaluateGroupStatusFromScores([
+      { homeScore: 2, awayScore: 1, selections: [{ code: '1' }] },
+      { homeScore: null, awayScore: null, selections: [{ code: '1X' }] }
+    ]),
+    'PENDING'
+  );
 });
 
-test('Mobile Outcome: MobileApiService builds recap image URL correctly', () => {
+test('Mobile Score API: exposes updateGameScore, fetchAiGroupScores, and recap URL', () => {
+  assert.equal(typeof mobileApi.updateGameScore, 'function');
+  assert.equal(typeof mobileApi.fetchAiGroupScores, 'function');
+
   const viewUrl = mobileApi.getRecapImageUrl('group_123');
   assert.ok(viewUrl.includes('/api/predictions/recap-image/group_123'));
   assert.ok(!viewUrl.includes('download=1'));
-
-  const downloadUrl = mobileApi.getRecapImageUrl('group_123', true);
-  assert.ok(downloadUrl.includes('/api/predictions/recap-image/group_123?download=1'));
-});
-
-test('Mobile Outcome: MobileApiService exposes updateGameOutcome method', () => {
-  assert.equal(typeof mobileApi.updateGameOutcome, 'function');
 });

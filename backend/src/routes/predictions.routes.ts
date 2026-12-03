@@ -14,6 +14,10 @@ import { videoComposer } from '../services/video/videoComposer';
 import { videoJobManager } from '../services/video/jobManager';
 import { getPreviousHitGameGroup } from '../services/predictions/previousHitService';
 import {
+  evaluateGameStatusFromScore,
+  evaluateGroupStatusFromScores
+} from '../services/predictions/scoreEvaluator';
+import {
   DEFAULT_BACKGROUND_VIDEO,
   DEFAULT_BACKGROUND_AUDIO,
   DEFAULT_VOICE_ACTOR,
@@ -360,11 +364,11 @@ router.post('/status', async (req: Request, res: Response): Promise<void> => {
 
 /**
  * GET /api/predictions/history
- * Returns list of all ACCEPTED prediction groups with real outcome resolution
+ * Returns list of all ACCEPTED prediction groups with status dynamically computed from game scores
  */
 router.get('/history', async (_req: Request, res: Response): Promise<void> => {
   try {
-    const history = await prisma.predictionGroup.findMany({
+    const rawHistory = await prisma.predictionGroup.findMany({
       where: { status: 'ACCEPTED' },
       orderBy: { createdAt: 'desc' },
       include: {
@@ -378,6 +382,11 @@ router.get('/history', async (_req: Request, res: Response): Promise<void> => {
         }
       }
     });
+
+    const history = rawHistory.map((group) => ({
+      ...group,
+      groupOutcome: evaluateGroupStatusFromScores(group.games)
+    }));
 
     res.json({
       success: true,
@@ -395,59 +404,153 @@ router.get('/history', async (_req: Request, res: Response): Promise<void> => {
 });
 
 /**
- * POST /api/predictions/game-outcome
- * Manually updates the real outcome for a single game (HIT, MISS, PENDING),
- * recalculates the parent group's groupOutcome, and persists to MariaDB.
+ * POST /api/predictions/game-score
+ * Saves the final score (homeScore, awayScore) for a single game in DB and
+ * returns the dynamically evaluated game status and overall group outcome.
  */
-router.post('/game-outcome', async (req: Request, res: Response): Promise<void> => {
+router.post('/game-score', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { gameId, realOutcome } = req.body;
+    const { gameId, homeScore, awayScore } = req.body;
     if (!gameId) {
       res.status(400).json({ error: 'Missing required field: gameId' });
       return;
     }
 
-    const normalizedOutcome = (realOutcome || 'PENDING').toUpperCase();
-    if (!['HIT', 'MISS', 'PENDING'].includes(normalizedOutcome)) {
-      res.status(400).json({ error: 'Invalid realOutcome. Allowed: HIT, MISS, PENDING' });
-      return;
+    const isClearing =
+      (homeScore === null || homeScore === undefined || homeScore === '') &&
+      (awayScore === null || awayScore === undefined || awayScore === '');
+
+    let parsedHome: number | null = null;
+    let parsedAway: number | null = null;
+
+    if (!isClearing) {
+      const h = Number(homeScore);
+      const a = Number(awayScore);
+      if (!Number.isInteger(h) || h < 0 || !Number.isInteger(a) || a < 0) {
+        res.status(400).json({ error: 'homeScore and awayScore must both be non-negative integers (or null to clear).' });
+        return;
+      }
+      parsedHome = h;
+      parsedAway = a;
     }
 
-    // Update game outcome
-    const game = await prisma.gamePrediction.update({
+    const updatedGame = await prisma.gamePrediction.update({
       where: { id: gameId },
-      data: { realOutcome: normalizedOutcome }
+      data: {
+        homeScore: parsedHome,
+        awayScore: parsedAway
+      },
+      include: { selections: true }
     });
 
-    // Fetch all sibling games in the same group to recompute groupOutcome
     const allGames = await prisma.gamePrediction.findMany({
-      where: { groupId: game.groupId }
+      where: { groupId: updatedGame.groupId },
+      include: { selections: true }
     });
 
-    let groupOutcome: 'PENDING' | 'HIT' | 'MISS' = 'PENDING';
-    if (allGames.some((g) => (g.realOutcome || '').toUpperCase() === 'MISS')) {
-      groupOutcome = 'MISS';
-    } else if (allGames.length > 0 && allGames.every((g) => (g.realOutcome || '').toUpperCase() === 'HIT')) {
-      groupOutcome = 'HIT';
-    } else {
-      groupOutcome = 'PENDING';
-    }
+    const gameStatus = evaluateGameStatusFromScore(updatedGame);
+    const groupOutcome = evaluateGroupStatusFromScores(allGames);
 
     await prisma.predictionGroup.update({
-      where: { id: game.groupId },
+      where: { id: updatedGame.groupId },
       data: { groupOutcome }
     });
 
     res.json({
       success: true,
-      gameId: game.id,
-      realOutcome: game.realOutcome,
-      groupId: game.groupId,
+      gameId: updatedGame.id,
+      homeScore: updatedGame.homeScore,
+      awayScore: updatedGame.awayScore,
+      gameStatus,
+      groupId: updatedGame.groupId,
       groupOutcome
     });
   } catch (error: any) {
-    console.error('[PredictionsRoute] Error updating game outcome:', error);
-    res.status(500).json({ error: 'Failed to update game outcome', details: error?.message });
+    console.error('[PredictionsRoute] Error updating game score:', error);
+    res.status(500).json({ error: 'Failed to update game score', details: error?.message });
+  }
+});
+
+/**
+ * POST /api/predictions/fetch-group-scores
+ * Prompts AI to retrieve exact final scores for all games in a prediction group,
+ * persists those scores in DB, and returns the updated games & group outcome.
+ */
+router.post('/fetch-group-scores', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { groupId } = req.body;
+    if (!groupId) {
+      res.status(400).json({ error: 'Missing required field: groupId' });
+      return;
+    }
+
+    const group = await prisma.predictionGroup.findUnique({
+      where: { id: groupId },
+      include: {
+        games: {
+          include: { selections: true },
+          orderBy: { orderIndex: 'asc' }
+        }
+      }
+    });
+
+    if (!group) {
+      res.status(404).json({ error: 'Prediction group not found' });
+      return;
+    }
+
+    const ai = getAIService();
+    if (!ai.fetchMatchScores) {
+      res.status(501).json({ error: 'Active AI provider does not support fetching match scores' });
+      return;
+    }
+
+    const aiScores = await ai.fetchMatchScores(
+      group.games.map((g) => ({
+        gameId: g.id,
+        homeTeam: g.homeTeam,
+        awayTeam: g.awayTeam,
+        competition: g.competition,
+        kickoffTime: g.kickoffTime.toISOString()
+      }))
+    );
+
+    let updatedCount = 0;
+    for (const item of aiScores) {
+      if (item.homeScore !== null && item.awayScore !== null) {
+        await prisma.gamePrediction.update({
+          where: { id: item.gameId },
+          data: {
+            homeScore: item.homeScore,
+            awayScore: item.awayScore
+          }
+        });
+        updatedCount++;
+      }
+    }
+
+    const refreshedGames = await prisma.gamePrediction.findMany({
+      where: { groupId: group.id },
+      include: { selections: true },
+      orderBy: { orderIndex: 'asc' }
+    });
+
+    const groupOutcome = evaluateGroupStatusFromScores(refreshedGames);
+    await prisma.predictionGroup.update({
+      where: { id: group.id },
+      data: { groupOutcome }
+    });
+
+    res.json({
+      success: true,
+      groupId: group.id,
+      groupOutcome,
+      updatedCount,
+      games: refreshedGames
+    });
+  } catch (error: any) {
+    console.error('[PredictionsRoute] Error fetching AI group scores:', error);
+    res.status(500).json({ error: 'Failed to fetch AI scores', details: error?.message });
   }
 });
 

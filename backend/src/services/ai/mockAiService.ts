@@ -6,7 +6,9 @@ import {
   ValidationResult,
   GameOutcomeEvaluationInput,
   GameOutcomeEvaluationResult,
-  PredictionReasonInput
+  PredictionReasonInput,
+  MatchScoreLookupInput,
+  MatchScoreLookupResult
 } from './aiService.interface';
 import { formatSpokenPrediction, findBettingOptionByCode } from '../../constants/bettingRules';
 
@@ -127,6 +129,14 @@ export class MockAIService implements IAIService {
       realOutcome: 'HIT',
       realScore: '2 - 1',
       realOutcomeDetails: `${g.homeTeam} 2 - 1 ${g.awayTeam} (Predictions HIT)`
+    }));
+  }
+
+  async fetchMatchScores(games: MatchScoreLookupInput[]): Promise<MatchScoreLookupResult[]> {
+    return games.map((g, idx) => ({
+      gameId: g.gameId,
+      homeScore: 2 + (idx % 2),
+      awayScore: 1
     }));
   }
 }

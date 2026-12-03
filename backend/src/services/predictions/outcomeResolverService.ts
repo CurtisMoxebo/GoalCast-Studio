@@ -238,14 +238,18 @@ export class OutcomeResolverService {
       }
     }
 
-    // Step 3: Persist newly resolved game outcomes (HIT or MISS) to MariaDB
+    // Step 3: Persist newly resolved game scores to MariaDB (status is computed dynamically from score)
     for (const [gameId, evalResult] of evalMap.entries()) {
-      if (evalResult.realOutcome === 'HIT' || evalResult.realOutcome === 'MISS') {
+      const scoreMatch = typeof evalResult.realScore === 'string'
+        ? evalResult.realScore.match(/(\d+)\s*[-:]\s*(\d+)/)
+        : null;
+      if (scoreMatch) {
         try {
           await prisma.gamePrediction.update({
             where: { id: gameId },
             data: {
-              realOutcome: evalResult.realOutcome
+              homeScore: Number(scoreMatch[1]),
+              awayScore: Number(scoreMatch[2])
             }
           });
         } catch (dbErr) {

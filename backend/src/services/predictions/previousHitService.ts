@@ -1,5 +1,6 @@
 import prisma from '../../db/prisma';
 import { OverlayGameData } from '../video/overlayGenerator';
+import { evaluateGameStatusFromScore } from './scoreEvaluator';
 
 export const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 
@@ -59,10 +60,10 @@ export async function getPreviousHitGameGroup(_currentTimeMs = Date.now()): Prom
       return null;
     }
 
-    // Check if the previous game group has ALL its games marked as HIT
+    // Check if the previous game group has ALL its games evaluating to HIT from their scores
     const allGamesHit =
       prevGroup.games.length > 0 &&
-      prevGroup.games.every((g) => (g.realOutcome || '').toUpperCase() === 'HIT');
+      prevGroup.games.every((g) => evaluateGameStatusFromScore(g) === 'HIT');
 
     if (allGamesHit) {
       console.log(`[PreviousHit] Previous group ${prevGroup.id} has all games as HIT! Displaying celebration table in video.`);

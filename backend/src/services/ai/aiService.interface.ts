@@ -73,11 +73,26 @@ export interface PredictionReasonInput {
   }[];
 }
 
+export interface MatchScoreLookupInput {
+  gameId: string;
+  homeTeam: string;
+  awayTeam: string;
+  competition?: string;
+  kickoffTime?: string;
+}
+
+export interface MatchScoreLookupResult {
+  gameId: string;
+  homeScore: number | null;
+  awayScore: number | null;
+}
+
 export interface IAIService {
   readonly providerName: string;
   fetchUpcomingGames(targetDate: string, timezone: string): Promise<UpcomingGame[]>;
   generatePredictions(games: UpcomingGame[]): Promise<GamePredictionResult[]>;
   generatePredictionReason?(input: PredictionReasonInput): Promise<string>;
+  fetchMatchScores?(games: MatchScoreLookupInput[]): Promise<MatchScoreLookupResult[]>;
   validatePreviousPredictions(games: ValidatableGame[]): Promise<ValidationResult>;
   resolveGameOutcomes?(games: GameOutcomeEvaluationInput[]): Promise<GameOutcomeEvaluationResult[]>;
 }

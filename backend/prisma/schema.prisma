@@ -97,8 +97,9 @@ model GamePrediction {
   orderIndex           Int                    @default(0)
   reason               String?                @db.Text
 
-  // Real outcome of the game prediction: PENDING, HIT, MISS (set manually from mobile history)
-  realOutcome          String                 @default("PENDING") // PENDING, HIT, MISS
+  // Final match scores (entered manually or fetched via AI; game status is derived dynamically from scores)
+  homeScore            Int?
+  awayScore            Int?
 
   selections           PredictionSelection[]
 

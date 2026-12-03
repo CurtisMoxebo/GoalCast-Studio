@@ -2,6 +2,10 @@ import sharp from 'sharp';
 import fs from 'fs';
 import path from 'path';
 import { teamLogoService } from './teamLogoService';
+import {
+  evaluateGameStatusFromScore,
+  evaluateGroupStatusFromScores
+} from '../predictions/scoreEvaluator';
 
 export interface OverlayGameData {
   homeTeam: string;
@@ -748,7 +752,8 @@ export class OverlayGenerator {
     const games: any[] = groupData.games || [];
     const count = games.length || 1;
     const targetDate = groupData.targetDate ? this.formatSlashDate(groupData.targetDate) : 'Matchday';
-    const groupOutcome: 'PENDING' | 'HIT' | 'MISS' = groupData.groupOutcome || 'PENDING';
+    const groupOutcome: 'PENDING' | 'HIT' | 'MISS' =
+      games.length > 0 ? evaluateGroupStatusFromScores(games) : (groupData.groupOutcome || 'PENDING');
 
     let rowHeight = 190;
     let logoSize = 68;
@@ -834,7 +839,7 @@ export class OverlayGenerator {
       const rowY = i * rowHeight;
       const home = this.escapeXml(game.homeTeam);
       const away = this.escapeXml(game.awayTeam);
-      const outcome = (game.realOutcome || 'PENDING').toUpperCase();
+      const outcome = evaluateGameStatusFromScore(game);
 
       const shortPred =
         game.selections && game.selections.length > 1

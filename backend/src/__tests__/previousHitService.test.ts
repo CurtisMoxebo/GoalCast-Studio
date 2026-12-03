@@ -89,14 +89,16 @@ test('PreviousHitService: returns group if previous game group has all games as 
           {
             homeTeam: 'Arsenal',
             awayTeam: 'Chelsea',
-            realOutcome: 'HIT',
+            homeScore: 2,
+            awayScore: 1,
             kickoffTime: new Date(now - 4 * 60 * 60 * 1000),
             selections: [{ code: '1X', label: '1X', spokenText: 'Arsenal or draw' }]
           },
           {
             homeTeam: 'Real Madrid',
             awayTeam: 'Barcelona',
-            realOutcome: 'HIT',
+            homeScore: 2,
+            awayScore: 2,
             kickoffTime: new Date(now - 3 * 60 * 60 * 1000),
             selections: [{ code: 'BTTS_YES', label: 'BTTS', spokenText: 'Both teams to score' }]
           }
@@ -128,14 +130,16 @@ test('PreviousHitService: returns null if previous game group has a MISS or PEND
           {
             homeTeam: 'Arsenal',
             awayTeam: 'Chelsea',
-            realOutcome: 'HIT',
+            homeScore: 2,
+            awayScore: 1,
             kickoffTime: new Date(now - 4 * 60 * 60 * 1000),
             selections: [{ code: '1X', label: '1X', spokenText: 'Arsenal or draw' }]
           },
           {
             homeTeam: 'Real Madrid',
             awayTeam: 'Barcelona',
-            realOutcome: 'MISS',
+            homeScore: 3,
+            awayScore: 0,
             kickoffTime: new Date(now - 3 * 60 * 60 * 1000),
             selections: [{ code: 'BTTS_YES', label: 'BTTS', spokenText: 'Both teams to score' }]
           }

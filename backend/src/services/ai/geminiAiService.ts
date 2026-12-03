@@ -8,7 +8,9 @@ import {
   PredictionSuggestion,
   GameOutcomeEvaluationInput,
   GameOutcomeEvaluationResult,
-  PredictionReasonInput
+  PredictionReasonInput,
+  MatchScoreLookupInput,
+  MatchScoreLookupResult
 } from './aiService.interface';
 import {
   findBettingOptionByCode,
@@ -481,6 +483,76 @@ CRITICAL RULES:
       console.warn('[GeminiAIService] generatePredictionReason fallback due to error:', err?.message);
       const { MockAIService } = require('./mockAiService');
       return new MockAIService().generatePredictionReason(input);
+    }
+  }
+
+  /**
+   * Prompt Gemini AI to retrieve the exact final scores (90-minute / full-time)
+   * for a group of football matches. Returns null scores for matches not yet completed.
+   */
+  async fetchMatchScores(games: MatchScoreLookupInput[]): Promise<MatchScoreLookupResult[]> {
+    if (!games || games.length === 0) return [];
+    const ai = this.getClient();
+
+    const prompt = `
+You are an accurate football results assistant.
+Look up the exact official full-time final score for each football match below.
+
+Matches:
+${JSON.stringify(
+  games.map((g) => ({
+    gameId: g.gameId,
+    homeTeam: g.homeTeam,
+    awayTeam: g.awayTeam,
+    competition: g.competition || '',
+    kickoffTime: g.kickoffTime || ''
+  })),
+  null,
+  2
+)}
+
+CRITICAL RULES:
+- Return ONLY the exact official full-time score (homeScore and awayScore as non-negative integers).
+- If a match has NOT finished yet, was postponed, or you are not sure of the exact final score, return null for BOTH homeScore and awayScore. Never guess or fabricate a score.
+- Return ONLY a JSON array matching this exact schema:
+[
+  {
+    "gameId": "string",
+    "homeScore": 2 | null,
+    "awayScore": 1 | null
+  }
+]
+`;
+
+    try {
+      const response = await ai.models.generateContent({
+        model: this.modelName,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.1
+        }
+      });
+
+      const rawText = response.text || '[]';
+      const parsed = JSON.parse(rawText);
+      const list = Array.isArray(parsed) ? parsed : [];
+
+      return games.map((g) => {
+        const match = list.find((item: any) => item && item.gameId === g.gameId);
+        const hs = match?.homeScore;
+        const as = match?.awayScore;
+        const validHome = typeof hs === 'number' && Number.isInteger(hs) && hs >= 0;
+        const validAway = typeof as === 'number' && Number.isInteger(as) && as >= 0;
+        return {
+          gameId: g.gameId,
+          homeScore: validHome && validAway ? hs : null,
+          awayScore: validHome && validAway ? as : null
+        };
+      });
+    } catch (err: any) {
+      console.error('[GeminiAIService] fetchMatchScores error:', err?.message || err);
+      throw new Error(`AI failed to fetch match scores: ${err?.message || 'Unknown error'}`);
     }
   }
 

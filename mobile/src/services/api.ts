@@ -431,18 +431,48 @@ export class MobileApiService {
     return data.history || [];
   }
 
-  async updateGameOutcome(
+  async updateGameScore(
     gameId: string,
-    realOutcome: 'HIT' | 'MISS' | 'PENDING'
-  ): Promise<{ success: boolean; gameId: string; realOutcome: string; groupId: string; groupOutcome: string }> {
-    const res = await fetch(`${this.baseUrl}/api/predictions/game-outcome`, {
+    homeScore: number | null,
+    awayScore: number | null
+  ): Promise<{
+    success: boolean;
+    gameId: string;
+    homeScore: number | null;
+    awayScore: number | null;
+    gameStatus: 'PENDING' | 'HIT' | 'MISS';
+    groupId: string;
+    groupOutcome: 'PENDING' | 'HIT' | 'MISS';
+  }> {
+    const res = await fetch(`${this.baseUrl}/api/predictions/game-score`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ gameId, realOutcome })
+      body: JSON.stringify({ gameId, homeScore, awayScore })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error || 'Failed to update game outcome');
+      throw new Error(data.error || 'Failed to update game score');
+    }
+    return data;
+  }
+
+  async fetchAiGroupScores(
+    groupId: string
+  ): Promise<{
+    success: boolean;
+    groupId: string;
+    groupOutcome: 'PENDING' | 'HIT' | 'MISS';
+    updatedCount: number;
+    games: HistoryItem['games'];
+  }> {
+    const res = await fetch(`${this.baseUrl}/api/predictions/fetch-group-scores`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to fetch AI scores for group');
     }
     return data;
   }
