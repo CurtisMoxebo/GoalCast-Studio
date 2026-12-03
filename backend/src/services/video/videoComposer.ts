@@ -346,16 +346,7 @@ export class VideoComposer {
     const spokenPhrases: { text: string; startTime: number; duration: number; marginV?: number }[] = [];
     let phraseOffset = 0.3; // matches initial audio delay
 
-    // Intro speech
-    spokenPhrases.push({
-      text: introText,
-      startTime: phraseOffset,
-      duration: introSpeech.durationSeconds,
-      marginV: 100
-    });
-    phraseOffset += introDuration;
-
-    // Celebration speech (if present)
+    // Celebration speech FIRST (if previous game group was a hit)
     if (celebrationSpeech) {
       spokenPhrases.push({
         text: 'Congratulations everyone! Our last analysis was a success! We nailed every single call!',
@@ -365,6 +356,15 @@ export class VideoComposer {
       });
       phraseOffset += celebrationDuration;
     }
+
+    // Intro speech (after celebration if present, otherwise first)
+    spokenPhrases.push({
+      text: introText,
+      startTime: phraseOffset,
+      duration: introSpeech.durationSeconds,
+      marginV: 100
+    });
+    phraseOffset += introDuration;
 
     // Transition speech
     spokenPhrases.push({
@@ -587,18 +587,7 @@ export class VideoComposer {
         `[0:a]volume=0.20,atrim=0:${params.totalDuration},aformat=sample_rates=44100:channel_layouts=stereo[bgm]`
       );
 
-      // 2. Intro voice & swoosh
-      const introMs = Math.round(currentOffset * 1000);
-      filterSteps.push(
-        `[1:a]volume=1.5,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${introMs}|${introMs},apad=whole_len=${wholeSamples}[intro_v]`
-      );
-      filterSteps.push(
-        `[2:a]volume=1.0,aformat=sample_rates=44100:channel_layouts=stereo,adelay=0|0,apad=whole_len=${wholeSamples}[swoosh_0]`
-      );
-
-      currentOffset += params.introDuration;
-
-      // 3. Celebration (if any)
+      // 2. Celebration FIRST (if previous game group was a hit)
       if (celebrationVoiceIdx >= 0) {
         const celebMs = Math.round(currentOffset * 1000);
         filterSteps.push(
@@ -609,6 +598,18 @@ export class VideoComposer {
         );
         currentOffset += params.celebrationDuration;
       }
+
+      // 3. Intro voice & swoosh (follows celebration if present, otherwise starts at 0s)
+      const introMs = Math.round(currentOffset * 1000);
+      const introSwooshMs = Math.max(0, introMs - 300);
+      filterSteps.push(
+        `[1:a]volume=1.5,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${introMs}|${introMs},apad=whole_len=${wholeSamples}[intro_v]`
+      );
+      filterSteps.push(
+        `[2:a]volume=1.0,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${introSwooshMs}|${introSwooshMs},apad=whole_len=${wholeSamples}[swoosh_0]`
+      );
+
+      currentOffset += params.introDuration;
 
       // 4. Transition voice + ding SFX for Facebook Like callout
       const transMs = Math.round(currentOffset * 1000);
@@ -770,16 +771,7 @@ export class VideoComposer {
       let lastVideoStage = '[bg]';
       let currentTime = 0;
 
-      // Intro table: slides in from left (0 to 0.4s), stays until introDuration, slides out to left
-      const introStart = 0;
-      const introEnd = introStart + params.introDuration;
-      filters.push(
-        `${lastVideoStage}[2:v]overlay=x='if(lt(t,${introStart + 0.4}), -w + w*(t-${introStart})/0.4, if(gt(t,${introEnd - 0.4}), (w*(t-(${introEnd-0.4}))/0.4)*-1, (W-w)/2))':y='(H-h)/2':enable='between(t,${introStart},${introEnd})'[v_intro]`
-      );
-      lastVideoStage = '[v_intro]';
-      currentTime = introEnd;
-
-      // Celebration table (if present)
+      // Celebration table FIRST (if previous game group was a hit)
       if (celebInputIdx >= 0) {
         const celebStart = currentTime;
         const celebEnd = celebStart + params.celebrationDuration;
@@ -799,6 +791,15 @@ export class VideoComposer {
 
         currentTime = celebEnd;
       }
+
+      // Intro table: slides in from left (0.4s), stays until introDuration, slides out to left
+      const introStart = currentTime;
+      const introEnd = introStart + params.introDuration;
+      filters.push(
+        `${lastVideoStage}[2:v]overlay=x='if(lt(t,${introStart + 0.4}), -w + w*(t-${introStart})/0.4, if(gt(t,${introEnd - 0.4}), (w*(t-(${introEnd-0.4}))/0.4)*-1, (W-w)/2))':y='(H-h)/2':enable='between(t,${introStart},${introEnd})'[v_intro]`
+      );
+      lastVideoStage = '[v_intro]';
+      currentTime = introEnd;
 
       // Transition beat: Glowing blue thumbs-up pops in and bounces energetically + ding SFX
       const transStart = currentTime;
