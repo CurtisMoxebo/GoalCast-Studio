@@ -13,8 +13,7 @@ import {
   Image,
   BackHandler,
   Platform,
-  StatusBar as RNStatusBar,
-  TextInput
+  StatusBar as RNStatusBar
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -107,28 +106,12 @@ export const HistoryScreen: React.FC = () => {
   const [isDownloadingHistoryVideo, setIsDownloadingHistoryVideo] = useState(false);
   const [isSharingRecap, setIsSharingRecap] = useState(false);
 
-  // Score Input, Menu & Autosave State
-  const [scoreDrafts, setScoreDrafts] = useState<Record<string, { home: string; away: string }>>({});
+  // Score Modal & Menu State
+  const [scoreModalGame, setScoreModalGame] = useState<HistoryItem['games'][number] | null>(null);
+  const [modalHomeScore, setModalHomeScore] = useState<number>(0);
+  const [modalAwayScore, setModalAwayScore] = useState<number>(0);
   const [isDetailMenuOpen, setIsDetailMenuOpen] = useState(false);
   const [isFetchingAiScores, setIsFetchingAiScores] = useState(false);
-  const [savedOutcomeToast, setSavedOutcomeToast] = useState<string | null>(null);
-
-  // Sync score inputs whenever detailItem changes
-  useEffect(() => {
-    if (!detailItem) {
-      setScoreDrafts({});
-      return;
-    }
-    const nextDrafts: Record<string, { home: string; away: string }> = {};
-    (detailItem.games || []).forEach((g, idx) => {
-      const key = g.id || `idx_${idx}`;
-      nextDrafts[key] = {
-        home: g.homeScore !== null && g.homeScore !== undefined ? String(g.homeScore) : '',
-        away: g.awayScore !== null && g.awayScore !== undefined ? String(g.awayScore) : ''
-      };
-    });
-    setScoreDrafts(nextDrafts);
-  }, [detailItem?.id]);
 
   const loadHistory = async (forceRefresh = false) => {
     if (!forceRefresh && sessionStore.hasHistory()) {
@@ -167,6 +150,10 @@ export const HistoryScreen: React.FC = () => {
       if (activeVideoUri || recapImageUri) {
         return false; // Let active inner modal handle its own back press
       }
+      if (scoreModalGame) {
+        setScoreModalGame(null);
+        return true;
+      }
       if (isDetailMenuOpen) {
         setIsDetailMenuOpen(false);
         return true;
@@ -188,7 +175,7 @@ export const HistoryScreen: React.FC = () => {
     );
 
     return () => subscription.remove();
-  }, [isSelectMode, detailItem, isDetailMenuOpen, activeVideoUri, recapImageUri]);
+  }, [isSelectMode, detailItem, isDetailMenuOpen, scoreModalGame, activeVideoUri, recapImageUri]);
 
   // --- Multi-select handlers ---
   const handleItemLongPress = (item: HistoryItem) => {
@@ -465,56 +452,37 @@ export const HistoryScreen: React.FC = () => {
     });
 
     if (gameId) {
-      const label =
-        homeScore !== null && awayScore !== null
-          ? `Score saved: ${homeScore} - ${awayScore}`
-          : 'Score cleared (Pending)';
-      setSavedOutcomeToast(label);
       try {
         await mobileApi.updateGameScore(gameId, homeScore, awayScore);
       } catch (err) {
         console.warn('[HistoryScreen] Failed to autosave score to backend:', err);
-      } finally {
-        setTimeout(() => setSavedOutcomeToast(null), 1800);
       }
     }
   };
 
-  const handleScoreInputChange = (
-    game: HistoryItem['games'][number],
-    gameKey: string,
-    side: 'home' | 'away',
-    rawValue: string
-  ) => {
-    const cleaned = rawValue.replace(/[^0-9]/g, '').slice(0, 2);
-    const current = scoreDrafts[gameKey] || { home: '', away: '' };
-    const nextPair = { ...current, [side]: cleaned };
-
-    setScoreDrafts((prev) => ({
-      ...prev,
-      [gameKey]: nextPair
-    }));
-
-    // Auto-save as soon as both scores are filled or both cleared
-    if (nextPair.home !== '' && nextPair.away !== '') {
-      const h = parseInt(nextPair.home, 10);
-      const a = parseInt(nextPair.away, 10);
-      if (!isNaN(h) && !isNaN(a)) {
-        handleSaveGameScore(game, h, a);
-      }
-    } else if (nextPair.home === '' && nextPair.away === '') {
-      if (game.homeScore !== null && game.homeScore !== undefined) {
-        handleSaveGameScore(game, null, null);
-      }
-    }
+  const openScoreModal = (game: HistoryItem['games'][number]) => {
+    triggerHaptic();
+    setModalHomeScore(
+      game.homeScore !== null && game.homeScore !== undefined ? game.homeScore : 0
+    );
+    setModalAwayScore(
+      game.awayScore !== null && game.awayScore !== undefined ? game.awayScore : 0
+    );
+    setScoreModalGame(game);
   };
 
-  const handleClearGameScore = (game: HistoryItem['games'][number], gameKey: string) => {
-    setScoreDrafts((prev) => ({
-      ...prev,
-      [gameKey]: { home: '', away: '' }
-    }));
-    handleSaveGameScore(game, null, null);
+  const handleConfirmScoreModal = () => {
+    if (!scoreModalGame) return;
+    const targetGame = scoreModalGame;
+    setScoreModalGame(null);
+    handleSaveGameScore(targetGame, modalHomeScore, modalAwayScore);
+  };
+
+  const handleClearScoreFromModal = () => {
+    if (!scoreModalGame) return;
+    const targetGame = scoreModalGame;
+    setScoreModalGame(null);
+    handleSaveGameScore(targetGame, null, null);
   };
 
   // --- 5th Menu Option: AI Fetch Scores for all games in the group ---
@@ -537,24 +505,6 @@ export const HistoryScreen: React.FC = () => {
         sessionStore.setHistory(next);
         return next;
       });
-
-      // Refresh visible score inputs
-      const nextDrafts: Record<string, { home: string; away: string }> = {};
-      (res.games || []).forEach((g, idx) => {
-        const key = g.id || `idx_${idx}`;
-        nextDrafts[key] = {
-          home: g.homeScore !== null && g.homeScore !== undefined ? String(g.homeScore) : '',
-          away: g.awayScore !== null && g.awayScore !== undefined ? String(g.awayScore) : ''
-        };
-      });
-      setScoreDrafts(nextDrafts);
-
-      setSavedOutcomeToast(
-        res.updatedCount > 0
-          ? `AI fetched scores for ${res.updatedCount}/${res.games.length} games`
-          : 'No finished match scores found yet'
-      );
-      setTimeout(() => setSavedOutcomeToast(null), 2600);
     } catch (err: any) {
       Alert.alert('AI Score Lookup Failed', err?.message || 'Could not fetch scores from AI.');
     } finally {
@@ -823,7 +773,34 @@ export const HistoryScreen: React.FC = () => {
             </TouchableOpacity>
 
             <View style={styles.detailModalTitleContainer}>
-              <Text style={styles.detailModalTitle}>Prediction Details</Text>
+              <View style={styles.detailTitleRow}>
+                <Text style={styles.detailModalTitle}>Prediction Details</Text>
+                {(() => {
+                  const grpOutcome = getGroupOutcome(detailItem);
+                  return (
+                    <View
+                      style={[
+                        styles.groupOutcomeBadge,
+                        grpOutcome === 'HIT' && styles.groupOutcomeBadgeHit,
+                        grpOutcome === 'MISS' && styles.groupOutcomeBadgeMiss,
+                        grpOutcome === 'PENDING' && styles.groupOutcomeBadgePending
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          grpOutcome === 'HIT' && styles.groupOutcomeBadgeTextHit,
+                          grpOutcome === 'MISS' && styles.groupOutcomeBadgeTextMiss,
+                          grpOutcome === 'PENDING' && styles.groupOutcomeBadgeTextPending
+                        ]}
+                      >
+                        {grpOutcome === 'HIT' && '✓ HIT'}
+                        {grpOutcome === 'MISS' && '✗ MISS'}
+                        {grpOutcome === 'PENDING' && '⏳ PENDING'}
+                      </Text>
+                    </View>
+                  );
+                })()}
+              </View>
               <Text style={styles.detailModalSubtitle}>
                 {formatCreationDateTime(detailItem.createdAt || detailItem.targetDate)} • {detailItem.games?.length || 0} Games
               </Text>
@@ -915,41 +892,6 @@ export const HistoryScreen: React.FC = () => {
             </>
           )}
 
-            {/* Overall Group Outcome Banner */}
-            {detailItem && (() => {
-              const grpOutcome = getGroupOutcome(detailItem);
-              return (
-                <View
-                  style={[
-                    styles.modalGroupOutcomeBanner,
-                    grpOutcome === 'HIT' && styles.modalGroupOutcomeBannerHit,
-                    grpOutcome === 'MISS' && styles.modalGroupOutcomeBannerMiss,
-                    grpOutcome === 'PENDING' && styles.modalGroupOutcomeBannerPending
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.modalGroupOutcomeBannerText,
-                      grpOutcome === 'HIT' && styles.modalGroupOutcomeBannerTextHit,
-                      grpOutcome === 'MISS' && styles.modalGroupOutcomeBannerTextMiss,
-                      grpOutcome === 'PENDING' && styles.modalGroupOutcomeBannerTextPending
-                    ]}
-                  >
-                    {grpOutcome === 'HIT' && '🏆 ALL GAMES HIT • 100% SUCCESS'}
-                    {grpOutcome === 'MISS' && '❌ GROUP MISSED • 1 OR MORE GAMES MISSED'}
-                    {grpOutcome === 'PENDING' && '⏳ PREDICTIONS IN PROGRESS • OUTCOMES PENDING'}
-                  </Text>
-                </View>
-              );
-            })()}
-
-            {/* Autosave Toast Feedback */}
-            {savedOutcomeToast && (
-              <View style={styles.toastContainer}>
-                <Text style={styles.toastText}>✓ {savedOutcomeToast} (Autosaved to database)</Text>
-              </View>
-            )}
-
             {/* Games and Predictions List */}
             <ScrollView
               style={styles.detailModalScroll}
@@ -958,24 +900,25 @@ export const HistoryScreen: React.FC = () => {
             >
               {detailItem?.games?.map((game, idx) => {
                 const selections = game.selections || [];
-                const gameKey = game.id || `idx_${idx}`;
-                const draft = scoreDrafts[gameKey] || {
-                  home: game.homeScore !== null && game.homeScore !== undefined ? String(game.homeScore) : '',
-                  away: game.awayScore !== null && game.awayScore !== undefined ? String(game.awayScore) : ''
-                };
                 const outcomeVal = evaluateGameStatusFromScore(game);
-                const hasAnyScore = draft.home !== '' || draft.away !== '';
+                const hasScore =
+                  game.homeScore !== null &&
+                  game.homeScore !== undefined &&
+                  game.awayScore !== null &&
+                  game.awayScore !== undefined;
 
                 return (
-                  <View
+                  <TouchableOpacity
                     key={idx}
                     style={[
                       styles.gameCard,
                       outcomeVal === 'HIT' && styles.gameCardHit,
                       outcomeVal === 'MISS' && styles.gameCardMiss
                     ]}
+                    onPress={() => openScoreModal(game)}
+                    activeOpacity={0.8}
                   >
-                    {/* Teams & Kickoff Time Hero Row */}
+                    {/* Teams & Score / Kickoff Time Hero Row */}
                     <View style={styles.teamsDisplayRow}>
                       {/* Home */}
                       <View style={styles.teamSide}>
@@ -985,10 +928,14 @@ export const HistoryScreen: React.FC = () => {
                         </Text>
                       </View>
 
-                      {/* Kickoff time centered between the 2 teams (replaces VS) */}
-                      <View style={styles.vsBadge}>
-                        <Text style={styles.vsText}>
-                          {game.kickoffTime ? formatKickoffTime(game.kickoffTime) : 'VS'}
+                      {/* Score (when set) or Kickoff time centered between the 2 teams */}
+                      <View style={[styles.vsBadge, hasScore && styles.scoreHeroBadge]}>
+                        <Text style={[styles.vsText, hasScore && styles.scoreHeroText]}>
+                          {hasScore
+                            ? `${game.homeScore} - ${game.awayScore}`
+                            : game.kickoffTime
+                              ? formatKickoffTime(game.kickoffTime)
+                              : 'VS'}
                         </Text>
                       </View>
 
@@ -1003,7 +950,7 @@ export const HistoryScreen: React.FC = () => {
 
                     <View style={styles.gameCardDivider} />
 
-                    {/* Predictions Section (Inline right next to "Prediction:") */}
+                    {/* Predictions Section (Inline right next to "Prediction:", colored by game status) */}
                     <View style={styles.predictionsContainer}>
                       <Text style={styles.predictionsHeaderLabel}>
                         {selections.length > 1 ? 'Predictions:' : 'Prediction:'}
@@ -1011,83 +958,187 @@ export const HistoryScreen: React.FC = () => {
 
                       <View style={styles.chipsRow}>
                         {selections.map((sel, sIdx) => (
-                          <View key={sIdx} style={styles.predictionChip}>
+                          <View
+                            key={sIdx}
+                            style={[
+                              styles.predictionChip,
+                              outcomeVal === 'HIT' && styles.predictionChipHit,
+                              outcomeVal === 'MISS' && styles.predictionChipMiss,
+                              outcomeVal === 'PENDING' && styles.predictionChipPending
+                            ]}
+                          >
                             {sel.category ? (
-                              <Text style={styles.predictionChipCategory}>
+                              <Text
+                                style={[
+                                  styles.predictionChipCategory,
+                                  outcomeVal === 'HIT' && styles.predictionChipCategoryHit,
+                                  outcomeVal === 'MISS' && styles.predictionChipCategoryMiss,
+                                  outcomeVal === 'PENDING' && styles.predictionChipCategoryPending
+                                ]}
+                              >
                                 {sel.category} ·{' '}
                               </Text>
                             ) : null}
-                            <Text style={styles.predictionChipLabel}>
+                            <Text
+                              style={[
+                                styles.predictionChipLabel,
+                                outcomeVal === 'HIT' && styles.predictionChipLabelHit,
+                                outcomeVal === 'MISS' && styles.predictionChipLabelMiss,
+                                outcomeVal === 'PENDING' && styles.predictionChipLabelPending
+                              ]}
+                            >
                               {sel.label}
                             </Text>
                           </View>
                         ))}
                       </View>
                     </View>
-
-                    {/* Final Score Input & Auto-Evaluated Status Row */}
-                    <View style={styles.scoreStatusRow}>
-                      <View style={styles.scoreInputGroup}>
-                        <Text style={styles.outcomeSelectorLabel}>Score:</Text>
-                        <TextInput
-                          style={styles.scoreInputBox}
-                          value={draft.home}
-                          onChangeText={(text) => handleScoreInputChange(game, gameKey, 'home', text)}
-                          keyboardType="number-pad"
-                          maxLength={2}
-                          placeholder="-"
-                          placeholderTextColor="#475569"
-                          selectTextOnFocus
-                        />
-                        <Text style={styles.scoreDash}>:</Text>
-                        <TextInput
-                          style={styles.scoreInputBox}
-                          value={draft.away}
-                          onChangeText={(text) => handleScoreInputChange(game, gameKey, 'away', text)}
-                          keyboardType="number-pad"
-                          maxLength={2}
-                          placeholder="-"
-                          placeholderTextColor="#475569"
-                          selectTextOnFocus
-                        />
-                        {hasAnyScore && (
-                          <TouchableOpacity
-                            style={styles.clearScoreBtn}
-                            onPress={() => handleClearGameScore(game, gameKey)}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          >
-                            <Ionicons name="close-circle" size={18} color="#64748b" />
-                          </TouchableOpacity>
-                        )}
-                      </View>
-
-                      {/* Dynamically Computed Status Pill */}
-                      <View
-                        style={[
-                          styles.computedStatusPill,
-                          outcomeVal === 'HIT' && styles.computedStatusPillHit,
-                          outcomeVal === 'MISS' && styles.computedStatusPillMiss,
-                          outcomeVal === 'PENDING' && styles.computedStatusPillPending
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.computedStatusText,
-                            outcomeVal === 'HIT' && styles.outcomeDropdownBtnTextHit,
-                            outcomeVal === 'MISS' && styles.outcomeDropdownBtnTextMiss,
-                            outcomeVal === 'PENDING' && styles.outcomeDropdownBtnTextPending
-                          ]}
-                        >
-                          {outcomeVal === 'HIT' ? '✓ HIT' : outcomeVal === 'MISS' ? '✗ MISS' : '⏳ PENDING'}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
             </ScrollView>
         </View>
       )}
+
+      {/* Score Stepper Modal */}
+      <Modal
+        visible={scoreModalGame !== null}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setScoreModalGame(null)}
+      >
+        <View style={styles.scoreModalOverlay}>
+          <View style={styles.scoreModalCard}>
+            <View style={styles.scoreModalHeader}>
+              <Text style={styles.scoreModalTitle}>Set Final Score</Text>
+              <TouchableOpacity
+                onPress={() => setScoreModalGame(null)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={22} color="#94a3b8" />
+              </TouchableOpacity>
+            </View>
+
+            {scoreModalGame && (() => {
+              const hadSavedScore =
+                scoreModalGame.homeScore !== null &&
+                scoreModalGame.homeScore !== undefined &&
+                scoreModalGame.awayScore !== null &&
+                scoreModalGame.awayScore !== undefined;
+
+              return (
+                <>
+                  <View style={styles.scoreModalTeamsRow}>
+                    {/* Home Team Stepper */}
+                    <View style={styles.scoreStepperColumn}>
+                      <TeamLogoItem
+                        name={scoreModalGame.homeTeam}
+                        logoUrl={scoreModalGame.homeTeamLogo}
+                      />
+                      <Text style={styles.scoreStepperTeamName} numberOfLines={2}>
+                        {scoreModalGame.homeTeam}
+                      </Text>
+
+                      <TouchableOpacity
+                        style={styles.stepperBtn}
+                        onPress={() => {
+                          triggerHaptic();
+                          setModalHomeScore((s) => Math.min(99, s + 1));
+                        }}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="add" size={24} color="#f8fafc" />
+                      </TouchableOpacity>
+
+                      <Text style={styles.stepperValue}>{modalHomeScore}</Text>
+
+                      <TouchableOpacity
+                        style={[styles.stepperBtn, modalHomeScore === 0 && styles.stepperBtnDisabled]}
+                        onPress={() => {
+                          if (modalHomeScore > 0) {
+                            triggerHaptic();
+                            setModalHomeScore((s) => Math.max(0, s - 1));
+                          }
+                        }}
+                        disabled={modalHomeScore === 0}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons
+                          name="remove"
+                          size={24}
+                          color={modalHomeScore === 0 ? '#475569' : '#f8fafc'}
+                        />
+                      </TouchableOpacity>
+                    </View>
+
+                    <Text style={styles.scoreModalColon}>:</Text>
+
+                    {/* Away Team Stepper */}
+                    <View style={styles.scoreStepperColumn}>
+                      <TeamLogoItem
+                        name={scoreModalGame.awayTeam}
+                        logoUrl={scoreModalGame.awayTeamLogo}
+                      />
+                      <Text style={styles.scoreStepperTeamName} numberOfLines={2}>
+                        {scoreModalGame.awayTeam}
+                      </Text>
+
+                      <TouchableOpacity
+                        style={styles.stepperBtn}
+                        onPress={() => {
+                          triggerHaptic();
+                          setModalAwayScore((s) => Math.min(99, s + 1));
+                        }}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="add" size={24} color="#f8fafc" />
+                      </TouchableOpacity>
+
+                      <Text style={styles.stepperValue}>{modalAwayScore}</Text>
+
+                      <TouchableOpacity
+                        style={[styles.stepperBtn, modalAwayScore === 0 && styles.stepperBtnDisabled]}
+                        onPress={() => {
+                          if (modalAwayScore > 0) {
+                            triggerHaptic();
+                            setModalAwayScore((s) => Math.max(0, s - 1));
+                          }
+                        }}
+                        disabled={modalAwayScore === 0}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons
+                          name="remove"
+                          size={24}
+                          color={modalAwayScore === 0 ? '#475569' : '#f8fafc'}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  {/* Action Buttons */}
+                  <View style={styles.scoreModalActions}>
+                    {hadSavedScore && (
+                      <TouchableOpacity
+                        style={styles.scoreModalClearBtn}
+                        onPress={handleClearScoreFromModal}
+                      >
+                        <Text style={styles.scoreModalClearBtnText}>Clear</Text>
+                      </TouchableOpacity>
+                    )}
+                    <TouchableOpacity
+                      style={styles.scoreModalSaveBtn}
+                      onPress={handleConfirmScoreModal}
+                    >
+                      <Text style={styles.scoreModalSaveBtnText}>Save</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              );
+            })()}
+          </View>
+        </View>
+      </Modal>
 
       {/* Video Playback Modal */}
       <Modal
@@ -1495,6 +1546,11 @@ const styles = StyleSheet.create({
   detailModalTitleContainer: {
     flex: 1
   },
+  detailTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap'
+  },
   detailModalTitle: {
     fontSize: 19,
     fontWeight: 'bold',
@@ -1615,6 +1671,19 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.4
   },
+  scoreHeroBadge: {
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    borderColor: '#38bdf8',
+    borderWidth: 1.5,
+    paddingHorizontal: 14,
+    paddingVertical: 7
+  },
+  scoreHeroText: {
+    color: '#f8fafc',
+    fontSize: 17,
+    fontWeight: '900',
+    letterSpacing: 1
+  },
   predictionsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1649,24 +1718,54 @@ const styles = StyleSheet.create({
     gap: 6
   },
   predictionChip: {
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.32)',
+    borderColor: '#475569',
     flexDirection: 'row',
     alignItems: 'center'
+  },
+  predictionChipHit: {
+    backgroundColor: 'rgba(34, 197, 94, 0.14)',
+    borderColor: '#22c55e'
+  },
+  predictionChipMiss: {
+    backgroundColor: 'rgba(239, 68, 68, 0.14)',
+    borderColor: '#ef4444'
+  },
+  predictionChipPending: {
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
+    borderColor: '#475569'
   },
   predictionChipCategory: {
     color: '#94a3b8',
     fontSize: 11,
     fontWeight: '600'
   },
+  predictionChipCategoryHit: {
+    color: '#86efac'
+  },
+  predictionChipCategoryMiss: {
+    color: '#fca5a5'
+  },
+  predictionChipCategoryPending: {
+    color: '#64748b'
+  },
   predictionChipLabel: {
-    color: '#38bdf8',
+    color: '#94a3b8',
     fontSize: 12,
     fontWeight: '800'
+  },
+  predictionChipLabelHit: {
+    color: '#22c55e'
+  },
+  predictionChipLabelMiss: {
+    color: '#ef4444'
+  },
+  predictionChipLabelPending: {
+    color: '#94a3b8'
   },
   detailModalFooter: {
     paddingHorizontal: 16,
@@ -1917,31 +2016,158 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#1e293b'
   },
-  scoreInputGroup: {
+  setScoreTriggerBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8
+    gap: 6,
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.35)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10
   },
-  scoreInputBox: {
-    width: 42,
-    height: 36,
-    borderRadius: 10,
+  setScoreTriggerText: {
+    color: THEME.colors.primary,
+    fontSize: 12,
+    fontWeight: '700'
+  },
+  scoreModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.78)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 20
+  },
+  scoreModalCard: {
+    width: '100%',
+    maxWidth: 360,
     backgroundColor: '#0f172a',
-    borderWidth: 1.5,
+    borderRadius: 20,
+    borderWidth: 1,
     borderColor: '#334155',
-    color: THEME.colors.textPrimary,
-    fontSize: 16,
-    fontWeight: '800',
-    textAlign: 'center',
-    paddingVertical: 0
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.5,
+    shadowRadius: 18,
+    elevation: 14
   },
-  scoreDash: {
-    color: '#64748b',
-    fontSize: 16,
+  scoreModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18
+  },
+  scoreModalTitle: {
+    color: '#f8fafc',
+    fontSize: 17,
     fontWeight: '800'
   },
-  clearScoreBtn: {
-    marginLeft: 2
+  scoreModalTeamsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  scoreStepperColumn: {
+    flex: 1,
+    alignItems: 'center'
+  },
+  scoreStepperTeamName: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+    minHeight: 32,
+    marginBottom: 10
+  },
+  stepperBtn: {
+    width: 48,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#334155',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  stepperBtnDisabled: {
+    opacity: 0.45
+  },
+  stepperValue: {
+    color: '#ffffff',
+    fontSize: 34,
+    fontWeight: '900',
+    marginVertical: 10
+  },
+  scoreModalColon: {
+    color: '#64748b',
+    fontSize: 28,
+    fontWeight: '900',
+    marginTop: 58
+  },
+  scoreModalPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 18,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#1e293b'
+  },
+  scoreModalPreviewLabel: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5
+  },
+  scoreModalActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 18
+  },
+  scoreModalClearBtn: {
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.4)'
+  },
+  scoreModalClearBtnText: {
+    color: '#ef4444',
+    fontSize: 13,
+    fontWeight: '700'
+  },
+  scoreModalCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#334155',
+    alignItems: 'center'
+  },
+  scoreModalCancelBtnText: {
+    color: '#cbd5e1',
+    fontSize: 14,
+    fontWeight: '700'
+  },
+  scoreModalSaveBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.primary,
+    alignItems: 'center'
+  },
+  scoreModalSaveBtnText: {
+    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '800'
   },
   computedStatusPill: {
     paddingHorizontal: 12,
