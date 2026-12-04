@@ -116,6 +116,51 @@ export class GeminiAIService implements IAIService {
   }
 
   /**
+   * Calls Gemini generateContent with automatic fallback to stable models on 503/429 high-demand spikes.
+   */
+  private async generateContentWithFallback(params: {
+    contents: string;
+    config?: Record<string, any>;
+  }) {
+    const ai = this.getClient();
+    const candidates = Array.from(
+      new Set([this.modelName, 'gemini-2.5-flash', 'gemini-2.5-flash-lite'].filter(Boolean))
+    );
+
+    let lastErr: any;
+    for (let i = 0; i < candidates.length; i++) {
+      const model = candidates[i];
+      try {
+        return await ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config: params.config
+        });
+      } catch (err: any) {
+        lastErr = err;
+        const msg = String(err?.message || err || '');
+        const status = err?.status || err?.code;
+        const isTransient =
+          status === 503 ||
+          status === 429 ||
+          msg.includes('503') ||
+          msg.includes('UNAVAILABLE') ||
+          msg.includes('high demand') ||
+          msg.includes('429');
+
+        if (isTransient && i < candidates.length - 1) {
+          console.warn(
+            `[GeminiAIService] Model "${model}" unavailable (503/429), falling back to "${candidates[i + 1]}"...`
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr;
+  }
+
+  /**
    * Fetch all real official scheduled football fixtures for targetDate across
    * European leagues & cups, European continental tournaments, American leagues & cups,
    * Saudi Arabia competitions (Saudi Pro League, AFC Champions League/Championship, King Cup, Saudi Super Cup),
@@ -492,15 +537,81 @@ CRITICAL RULES:
    */
   async fetchMatchScores(games: MatchScoreLookupInput[]): Promise<MatchScoreLookupResult[]> {
     if (!games || games.length === 0) return [];
-    const ai = this.getClient();
 
-    const prompt = `
+    const normalizeTeam = (name: string) =>
+      (name || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\b(fc|cf|sc|ac|afc|club|de|cd|ud|fk|sk|as|ss|sv|vfl|rb|ogc)\b/g, '')
+        .replace(/[^a-z0-9]/g, '');
+
+    const teamsMatch = (a: string, b: string): boolean => {
+      const na = normalizeTeam(a);
+      const nb = normalizeTeam(b);
+      if (!na || !nb) return false;
+      return na === nb || na.includes(nb) || nb.includes(na);
+    };
+
+    const resolvedMap = new Map<string, { homeScore: number; awayScore: number }>();
+
+    // Step 1: Fetch official full-time scores from ESPN API first (fast, exact, immune to AI 503)
+    try {
+      const { RealFixturesService } = await import('../fixtures/realFixturesService');
+      const datesToQuery = new Set<string>();
+      for (const g of games) {
+        if (g.kickoffTime) {
+          const d = new Date(g.kickoffTime);
+          if (!isNaN(d.getTime())) {
+            const iso = d.toISOString().slice(0, 10);
+            datesToQuery.add(iso);
+            // Include adjacent UTC day in case kickoff crossed midnight UTC
+            const prev = new Date(d.getTime() - 86400000).toISOString().slice(0, 10);
+            const next = new Date(d.getTime() + 86400000).toISOString().slice(0, 10);
+            datesToQuery.add(prev);
+            datesToQuery.add(next);
+          }
+        }
+      }
+
+      const espnScoresNested = await Promise.all(
+        Array.from(datesToQuery).map((dateStr) =>
+          RealFixturesService.fetchOfficialMatchScores(dateStr).catch(() => [])
+        )
+      );
+      const espnScores = espnScoresNested.flat();
+
+      for (const g of games) {
+        const match = espnScores.find(
+          (s) => s.completed && teamsMatch(g.homeTeam, s.homeTeam) && teamsMatch(g.awayTeam, s.awayTeam)
+        );
+        if (match) {
+          resolvedMap.set(g.gameId, {
+            homeScore: match.homeScore,
+            awayScore: match.awayScore
+          });
+        }
+      }
+
+      if (resolvedMap.size > 0) {
+        console.log(
+          `[GeminiAIService] ✅ ESPN resolved official scores for ${resolvedMap.size}/${games.length} games.`
+        );
+      }
+    } catch (espnErr: any) {
+      console.warn('[GeminiAIService] ESPN official score lookup failed, falling back to AI:', espnErr?.message);
+    }
+
+    // Step 2: Only query Gemini AI for any games not resolved by ESPN
+    const unresolvedGames = games.filter((g) => !resolvedMap.has(g.gameId));
+    if (unresolvedGames.length > 0) {
+      const prompt = `
 You are an accurate football results assistant.
 Look up the exact official full-time final score for each football match below.
 
 Matches:
 ${JSON.stringify(
-  games.map((g) => ({
+  unresolvedGames.map((g) => ({
     gameId: g.gameId,
     homeTeam: g.homeTeam,
     awayTeam: g.awayTeam,
@@ -524,36 +635,46 @@ CRITICAL RULES:
 ]
 `;
 
-    try {
-      const response = await ai.models.generateContent({
-        model: this.modelName,
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          temperature: 0.1
+      try {
+        const response = await this.generateContentWithFallback({
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            temperature: 0.1
+          }
+        });
+
+        const rawText = response.text || '[]';
+        const parsed = JSON.parse(rawText);
+        const list = Array.isArray(parsed) ? parsed : [];
+
+        for (const g of unresolvedGames) {
+          const match = list.find((item: any) => item && item.gameId === g.gameId);
+          const hs = match?.homeScore;
+          const as = match?.awayScore;
+          const validHome = typeof hs === 'number' && Number.isInteger(hs) && hs >= 0;
+          const validAway = typeof as === 'number' && Number.isInteger(as) && as >= 0;
+          if (validHome && validAway) {
+            resolvedMap.set(g.gameId, { homeScore: hs, awayScore: as });
+          }
         }
-      });
-
-      const rawText = response.text || '[]';
-      const parsed = JSON.parse(rawText);
-      const list = Array.isArray(parsed) ? parsed : [];
-
-      return games.map((g) => {
-        const match = list.find((item: any) => item && item.gameId === g.gameId);
-        const hs = match?.homeScore;
-        const as = match?.awayScore;
-        const validHome = typeof hs === 'number' && Number.isInteger(hs) && hs >= 0;
-        const validAway = typeof as === 'number' && Number.isInteger(as) && as >= 0;
-        return {
-          gameId: g.gameId,
-          homeScore: validHome && validAway ? hs : null,
-          awayScore: validHome && validAway ? as : null
-        };
-      });
-    } catch (err: any) {
-      console.error('[GeminiAIService] fetchMatchScores error:', err?.message || err);
-      throw new Error(`AI failed to fetch match scores: ${err?.message || 'Unknown error'}`);
+      } catch (err: any) {
+        console.error('[GeminiAIService] fetchMatchScores AI fallback error:', err?.message || err);
+        // Only throw if ESPN also resolved nothing; otherwise return partial ESPN results cleanly
+        if (resolvedMap.size === 0) {
+          throw new Error(`AI failed to fetch match scores: ${err?.message || 'Unknown error'}`);
+        }
+      }
     }
+
+    return games.map((g) => {
+      const found = resolvedMap.get(g.gameId);
+      return {
+        gameId: g.gameId,
+        homeScore: found ? found.homeScore : null,
+        awayScore: found ? found.awayScore : null
+      };
+    });
   }
 
   /**
