@@ -1450,6 +1450,243 @@ export class OverlayGenerator {
     await sharp(Buffer.from(svg)).png().toFile(outputPath);
     return outputPath;
   }
+
+  /**
+   * Generate Correct Score Video Intro Hero Overlay (1080x1920 transparent canvas)
+   * Hooks viewers with a gold-trimmed "EXACT SCORE PICKS" card and "? - ?" mystery boxes
+   * for each fixture before revealing the exact scorelines one by one.
+   */
+  async generateCorrectScoreIntroOverlay(
+    games: { homeTeam: string; awayTeam: string }[],
+    targetDate: string,
+    outputPath: string
+  ): Promise<string> {
+    const displayDate = this.formatSlashDate(targetDate);
+    const maxRows = Math.min(games.length, 6);
+    const rowHeight = 96;
+    const cardHeight = Math.min(1140, 320 + maxRows * rowHeight + 48);
+    const cardTop = Math.round((1920 - cardHeight) / 2) + 30;
+    const rowsStartY = cardTop + 265;
+
+    const rowsSvg = games
+      .slice(0, maxRows)
+      .map((g, idx) => {
+        const y = rowsStartY + idx * rowHeight;
+        const matchup = `${g.homeTeam} vs ${g.awayTeam}`;
+        const shortMatchup = matchup.length > 30 ? `${matchup.slice(0, 28)}...` : matchup;
+        return `
+          <g>
+            <rect x="120" y="${y}" width="840" height="78" rx="18" fill="rgba(15, 23, 42, 0.88)" stroke="rgba(251, 191, 36, 0.35)" stroke-width="1.5"/>
+            <text x="150" y="${y + 49}" fill="#f8fafc" font-size="27" font-weight="800" font-family="Arial, sans-serif">${this.escapeXml(shortMatchup)}</text>
+            <rect x="780" y="${y + 15}" width="150" height="48" rx="14" fill="rgba(251, 191, 36, 0.16)" stroke="#fbbf24" stroke-width="2"/>
+            <text x="855" y="${y + 49}" fill="#fde047" font-size="29" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">?  -  ?</text>
+          </g>
+        `;
+      })
+      .join('');
+
+    const svg = `
+      <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="csCardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#0f172a" stop-opacity="0.95"/>
+            <stop offset="100%" stop-color="#020617" stop-opacity="0.97"/>
+          </linearGradient>
+          <linearGradient id="csGoldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#f59e0b"/>
+            <stop offset="50%" stop-color="#fde047"/>
+            <stop offset="100%" stop-color="#f59e0b"/>
+          </linearGradient>
+          <filter id="csShadow" x="-10%" y="-10%" width="120%" height="120%">
+            <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#000000" flood-opacity="0.72"/>
+          </filter>
+        </defs>
+
+        <g filter="url(#csShadow)">
+          <rect x="80" y="${cardTop}" width="920" height="${cardHeight}" rx="38" fill="url(#csCardBg)" stroke="#fbbf24" stroke-width="4"/>
+
+          <!-- Top Gold Pill -->
+          <rect x="240" y="${cardTop + 34}" width="600" height="58" rx="29" fill="url(#csGoldGrad)"/>
+          <text x="540" y="${cardTop + 72}" fill="#020617" font-size="27" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="2">
+            EXACT SCORE PREDICTIONS
+          </text>
+
+          <!-- Date & Count Headline -->
+          <text x="540" y="${cardTop + 168}" fill="#ffffff" font-size="54" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
+            ${games.length} BOLD SCORELINES
+          </text>
+          <text x="540" y="${cardTop + 216}" fill="#fbbf24" font-size="28" font-weight="800" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="1.5">
+            ${this.escapeXml(displayDate)}  •  CAN WE NAIL THEM ALL?
+          </text>
+
+          ${rowsSvg}
+        </g>
+      </svg>
+    `;
+
+    const dir = path.dirname(outputPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    await sharp(Buffer.from(svg)).png().toFile(outputPath);
+    return outputPath;
+  }
+
+  /**
+   * Generate Correct Score Match Base Card Overlay (1080x1920 transparent canvas)
+   * Identical to generateMatchCardOverlay, omitting the center competition/time/date text
+   * so that center info can animate upwards and swap out for the exact score rising from below.
+   */
+  async generateCorrectScoreMatchBaseOverlay(
+    game: OverlayGameData,
+    matchIndex: number,
+    totalMatches: number,
+    outputPath: string
+  ): Promise<string> {
+    const home = this.escapeXml(game.homeTeam);
+    const away = this.escapeXml(game.awayTeam);
+
+    const logoSize = 150;
+    const [homeLogoUri, awayLogoUri] = await Promise.all([
+      teamLogoService.getLogoDataUri(game.homeTeam, game.homeTeamLogo, logoSize),
+      teamLogoService.getLogoDataUri(game.awayTeam, game.awayTeamLogo, logoSize)
+    ]);
+
+    const homeFontSize = home.length > 14 ? 24 : 29;
+    const awayFontSize = away.length > 14 ? 24 : 29;
+
+    const safeTotal = Math.max(1, totalMatches);
+    const barTotalWidth = 900;
+    const barStartX = Math.round((1080 - barTotalWidth) / 2);
+    const barGap = safeTotal > 1 ? Math.min(12, Math.floor(80 / safeTotal)) : 0;
+    const segWidth = Math.max(20, Math.floor((barTotalWidth - barGap * (safeTotal - 1)) / safeTotal));
+    const progressSegmentsSvg = Array.from({ length: safeTotal }, (_, idx) => {
+      const segNum = idx + 1;
+      const sx = barStartX + idx * (segWidth + barGap);
+      if (segNum < matchIndex) {
+        return `<rect x="${sx}" y="720" width="${segWidth}" height="12" rx="6" fill="#0369a1" stroke="#38bdf8" stroke-width="1"/>`;
+      }
+      if (segNum === matchIndex) {
+        return `<rect x="${sx}" y="718" width="${segWidth}" height="16" rx="8" fill="url(#activeSegGrad)" stroke="#7dd3fc" stroke-width="1.5"/>`;
+      }
+      return `<rect x="${sx}" y="720" width="${segWidth}" height="12" rx="6" fill="#1e293b" fill-opacity="0.72" stroke="#475569" stroke-width="1"/>`;
+    }).join('\n          ');
+
+    const svg = `
+      <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="cardGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#0f172a" stop-opacity="0.84"/>
+            <stop offset="100%" stop-color="#020617" stop-opacity="0.84"/>
+          </linearGradient>
+          <linearGradient id="activeSegGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#0369a1"/>
+          </linearGradient>
+          <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="120%">
+            <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#000000" flood-opacity="0.7"/>
+          </filter>
+        </defs>
+
+        <g filter="url(#cardShadow)">
+          <rect x="360" y="642" width="360" height="60" rx="30" fill="#0369a1" fill-opacity="0.85" stroke="#38bdf8" stroke-width="2.5"/>
+          <text x="540" y="682" fill="#ffffff" font-size="26" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="1">
+            MATCH ${matchIndex} OF ${totalMatches}
+          </text>
+
+          ${progressSegmentsSvg}
+
+          <rect x="50" y="750" width="980" height="290" rx="36" fill="url(#cardGrad)" stroke="#38bdf8" stroke-width="3"/>
+
+          <!-- HOME TEAM -->
+          <image href="${homeLogoUri}" x="145" y="786" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"/>
+          <text x="220" y="982" fill="#ffffff" font-size="${homeFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
+            ${home}
+          </text>
+
+          <!-- AWAY TEAM -->
+          <image href="${awayLogoUri}" x="785" y="786" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"/>
+          <text x="860" y="982" fill="#ffffff" font-size="${awayFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">
+            ${away}
+          </text>
+        </g>
+      </svg>
+    `;
+
+    const dir = path.dirname(outputPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    await sharp(Buffer.from(svg)).png().toFile(outputPath);
+    return outputPath;
+  }
+
+  /**
+   * Generate Center Match Info Layer (Competition, Kickoff Time, Date)
+   * Rendered as a separate transparent layer so it can slide upwards and vanish on score reveal.
+   */
+  async generateCorrectScoreCenterInfoOverlay(
+    game: OverlayGameData,
+    outputPath: string
+  ): Promise<string> {
+    const comp = this.escapeXml(game.competition);
+    const timeAmPm = this.formatKickoffTimeAmPm(game.kickoffTime);
+    const dateText = this.formatGameDateDisplay(game.kickoffTime);
+
+    const svg = `
+      <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+        <text x="540" y="852" fill="#38bdf8" font-size="24" font-weight="800" font-family="Arial, sans-serif" text-anchor="middle">
+          🏆 ${comp}
+        </text>
+        <text x="540" y="906" fill="#ffffff" font-size="36" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle" letter-spacing="1">
+          ${timeAmPm}
+        </text>
+        <text x="540" y="952" fill="#94a3b8" font-size="22" font-weight="bold" font-family="Arial, sans-serif" text-anchor="middle">
+          ${dateText}
+        </text>
+      </svg>
+    `;
+
+    const dir = path.dirname(outputPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    await sharp(Buffer.from(svg)).png().toFile(outputPath);
+    return outputPath;
+  }
+
+  /**
+   * Generate Exact Score White Text Overlay (1080x1920 transparent canvas)
+   * Clean bold white text (e.g. "2-1") centered between the two teams, rising up from below
+   * to replace the center match info during the score reveal.
+   */
+  async generateCorrectScoreStampOverlay(
+    homeScore: number,
+    awayScore: number,
+    outputPath: string
+  ): Promise<string> {
+    const svg = `
+      <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <filter id="csWhiteShadow" x="-20%" y="-20%" width="140%" height="140%">
+            <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000000" flood-opacity="0.75"/>
+          </filter>
+        </defs>
+        <text
+          x="540"
+          y="924"
+          fill="#ffffff"
+          font-size="92"
+          font-weight="900"
+          font-family="Arial, sans-serif"
+          text-anchor="middle"
+          letter-spacing="4"
+          filter="url(#csWhiteShadow)"
+        >
+          ${homeScore}&#160;&#160;-&#160;&#160;${awayScore}
+        </text>
+      </svg>
+    `;
+
+    const dir = path.dirname(outputPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    await sharp(Buffer.from(svg)).png().toFile(outputPath);
+    return outputPath;
+  }
 }
 
 export const overlayGenerator = new OverlayGenerator();

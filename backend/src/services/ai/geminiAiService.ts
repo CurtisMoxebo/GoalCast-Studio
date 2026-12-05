@@ -3,6 +3,7 @@ import {
   IAIService,
   UpcomingGame,
   GamePredictionResult,
+  CorrectScorePredictionResult,
   ValidatableGame,
   ValidationResult,
   PredictionSuggestion,
@@ -535,6 +536,87 @@ CRITICAL RULES:
    * Prompt Gemini AI to retrieve the exact final scores (90-minute / full-time)
    * for a group of football matches. Returns null scores for matches not yet completed.
    */
+  async generateCorrectScorePredictions(
+    games: UpcomingGame[]
+  ): Promise<CorrectScorePredictionResult[]> {
+    if (!games || games.length === 0) return [];
+
+    const prompt = `
+You are an elite football analytics model specializing in EXACT SCORE (Correct Score) predictions.
+Analyze each upcoming football match below based on team form, home/away strength, attacking xG, defensive solidity, and head-to-head trends, and predict the single most likely final scoreline.
+
+Matches:
+${JSON.stringify(
+  games.map((g) => ({
+    gameId: g.id,
+    homeTeam: g.homeTeam,
+    awayTeam: g.awayTeam,
+    competition: g.competition,
+    kickoffTime: g.kickoffTime
+  })),
+  null,
+  2
+)}
+
+CRITICAL RULES:
+- Return realistic football scorelines (e.g. 2-1, 1-1, 2-0, 3-1, 1-0, 0-2, etc. — avoid extreme unrealistic scores unless strongly justified).
+- Vary the scorelines realistically across matches based on each matchup's profile.
+- Include a crisp 1-sentence "reason" (max 18 words) explaining why this exact scoreline fits.
+- Respond ONLY with a valid JSON array matching this exact schema:
+[
+  {
+    "gameId": "string",
+    "homeScore": 2,
+    "awayScore": 1,
+    "confidence": 0.72,
+    "reason": "Short 1-sentence tactical rationale."
+  }
+]
+`;
+
+    try {
+      const response = await this.generateContentWithFallback({
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.35
+        }
+      });
+
+      const rawText = (response.text || '[]').trim();
+      const parsed = JSON.parse(rawText);
+      const list = Array.isArray(parsed) ? parsed : [];
+
+      return games.map((g, idx) => {
+        const match = list.find((item: any) => item && item.gameId === g.id) || list[idx];
+        const hs = Number(match?.homeScore);
+        const as = Number(match?.awayScore);
+        const homeScore = Number.isInteger(hs) && hs >= 0 && hs <= 15 ? hs : 2;
+        const awayScore = Number.isInteger(as) && as >= 0 && as <= 15 ? as : 1;
+        return {
+          gameId: g.id,
+          homeTeam: g.homeTeam,
+          awayTeam: g.awayTeam,
+          homeScore,
+          awayScore,
+          confidence:
+            typeof match?.confidence === 'number'
+              ? Math.max(0.1, Math.min(0.99, match.confidence))
+              : 0.7,
+          reason:
+            typeof match?.reason === 'string' && match.reason.trim()
+              ? match.reason.trim()
+              : undefined
+        };
+      });
+    } catch (err: any) {
+      console.error('[GeminiAIService] generateCorrectScorePredictions error:', err?.message || err);
+      throw new Error(
+        `AI failed to generate correct score predictions: ${err?.message || 'Unknown error'}`
+      );
+    }
+  }
+
   async fetchMatchScores(games: MatchScoreLookupInput[]): Promise<MatchScoreLookupResult[]> {
     if (!games || games.length === 0) return [];
 

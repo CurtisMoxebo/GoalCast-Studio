@@ -31,13 +31,17 @@ import {
 import { mobileApi } from '../services/api';
 import { PersistedVideoSettings } from '../services/draftStorage';
 import { MediaAsset, VoiceOption, VideoSettings } from '../types';
-import { formatOrdinalDate, buildRecapDefaultDescription } from '../utils/dateUtils';
+import {
+  formatOrdinalDate,
+  buildRecapDefaultDescription,
+  buildCorrectScoreDefaultDescription
+} from '../utils/dateUtils';
 import { triggerHaptic } from '../utils/haptics';
 
 interface VideoSettingsWizardProps {
   targetDate: string;
   selectedMatchesCount: number;
-  videoType?: 'PREDICTION' | 'RECAP';
+  videoType?: 'PREDICTION' | 'RECAP' | 'CORRECT_SCORE';
   availableVideos: MediaAsset[];
   availableAudio: MediaAsset[];
   availableVoices: VoiceOption[];
@@ -285,7 +289,9 @@ export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
   const defaultDesc =
     videoType === 'RECAP'
       ? buildRecapDefaultDescription(targetDate)
-      : `Football predictions for ${formattedDate} ⚽🔥\n#football #soccer #predictions #fyp`;
+      : videoType === 'CORRECT_SCORE'
+        ? buildCorrectScoreDefaultDescription(targetDate)
+        : `Football predictions for ${formattedDate} ⚽🔥\n#football #soccer #predictions #fyp`;
 
   const [selectedVideo, setSelectedVideo] = useState(
     initialSettings?.backgroundVideo || availableVideos[0]?.filename || DEFAULT_BACKGROUND_VIDEO

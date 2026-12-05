@@ -215,3 +215,12 @@ export function buildRecapDefaultDescription(dateStr: string): string {
   }
   return `Recap for the football predictions for ${formattedDate} ⚽🔥\n#football #soccer #predictions ${dayTag} #fyp`;
 }
+
+/**
+ * Builds the default social description for a correct score prediction video.
+ */
+export function buildCorrectScoreDefaultDescription(dateStr: string): string {
+  const cleanDate = (dateStr || '').slice(0, 10);
+  const formattedDate = formatOrdinalDate(cleanDate);
+  return `Exact score predictions for ${formattedDate} 🎯⚽🔥\n#football #soccer #correctscore #predictions #fyp`;
+}

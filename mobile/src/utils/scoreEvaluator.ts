@@ -29,6 +29,12 @@ export function evaluateSelectionFromScore(
   const norm = (code || '').toUpperCase().trim();
   const totalGoals = homeScore + awayScore;
 
+  // 0. Exact / Correct Score (e.g. CS_2_1, CORRECT_SCORE_2_1)
+  const csMatch = norm.match(/^(?:CS|CORRECT_SCORE)_(\d+)_(\d+)$/);
+  if (csMatch) {
+    return homeScore === Number(csMatch[1]) && awayScore === Number(csMatch[2]) ? 'HIT' : 'MISS';
+  }
+
   // 1. Match Result (1X2)
   if (norm === '1') return homeScore > awayScore ? 'HIT' : 'MISS';
   if (norm === 'X') return homeScore === awayScore ? 'HIT' : 'MISS';

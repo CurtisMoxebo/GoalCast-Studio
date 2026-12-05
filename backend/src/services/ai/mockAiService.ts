@@ -2,6 +2,7 @@ import {
   IAIService,
   UpcomingGame,
   GamePredictionResult,
+  CorrectScorePredictionResult,
   ValidatableGame,
   ValidationResult,
   GameOutcomeEvaluationInput,
@@ -138,5 +139,30 @@ export class MockAIService implements IAIService {
       homeScore: 2 + (idx % 2),
       awayScore: 1
     }));
+  }
+
+  async generateCorrectScorePredictions(
+    games: UpcomingGame[]
+  ): Promise<CorrectScorePredictionResult[]> {
+    const sampleScores: [number, number][] = [
+      [2, 1],
+      [1, 1],
+      [2, 0],
+      [3, 1],
+      [1, 2],
+      [1, 0]
+    ];
+    return games.map((g, idx) => {
+      const [homeScore, awayScore] = sampleScores[idx % sampleScores.length];
+      return {
+        gameId: g.id,
+        homeTeam: g.homeTeam,
+        awayTeam: g.awayTeam,
+        homeScore,
+        awayScore,
+        confidence: 0.74,
+        reason: `${g.homeTeam} and ${g.awayTeam} show strong attacking form pointing toward a ${homeScore}-${awayScore} finish.`
+      };
+    });
   }
 }

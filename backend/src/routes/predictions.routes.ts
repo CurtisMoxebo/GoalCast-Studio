@@ -114,6 +114,47 @@ router.post('/ai', async (req: Request, res: Response): Promise<void> => {
 });
 
 /**
+ * POST /api/predictions/ai-correct-scores
+ * Prompts AI to generate the most likely exact scoreline (homeScore - awayScore) for each game.
+ */
+router.post('/ai-correct-scores', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { games } = req.body || {};
+
+    if (!Array.isArray(games) || games.length === 0) {
+      res.status(400).json({ error: 'Please provide at least one game for AI correct score prediction.' });
+      return;
+    }
+
+    if (games.length > BETTING_RULES.maxGamesPredicted) {
+      res.status(400).json({
+        error: `Cannot predict more than ${BETTING_RULES.maxGamesPredicted} games at once.`
+      });
+      return;
+    }
+
+    const ai = getAIService();
+    if (typeof ai.generateCorrectScorePredictions !== 'function') {
+      res.status(501).json({ error: 'Active AI provider does not support correct score predictions.' });
+      return;
+    }
+
+    const predictions = await ai.generateCorrectScorePredictions(games);
+    res.json({
+      success: true,
+      count: predictions.length,
+      predictions
+    });
+  } catch (error: any) {
+    console.error('[PredictionsRoute] Error generating AI correct scores:', error?.message || error);
+    res.status(500).json({
+      error: 'Failed to generate AI correct score predictions',
+      details: error?.message || 'Internal error'
+    });
+  }
+});
+
+/**
  * POST /api/predictions/reason
  * Generates a short one-sentence AI reason for a single game and its selected prediction(s).
  */

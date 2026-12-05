@@ -38,11 +38,23 @@ import { filterGamesBySearchQuery, groupGamesByCompetition } from '../utils/game
 import { triggerHaptic } from '../utils/haptics';
 import { CompetitionCard } from '../components/CompetitionCard';
 import { PredictionPickerModal } from '../components/PredictionPickerModal';
+import { CorrectScorePickerModal } from '../components/CorrectScorePickerModal';
 import { VideoSettingsWizard } from '../components/VideoSettingsWizard';
 import { PreviewModal } from '../components/PreviewModal';
 
 export const GamesScreen: React.FC = () => {
   const userTimezone = getUserTimezone();
+
+  // Home Hub mode: choose between Normal Predictions and Correct Score Predictions
+  const [homeMode, setHomeMode] = useState<'HUB' | 'NORMAL' | 'CORRECT_SCORE'>('HUB');
+  const isCorrectScoreMode = homeMode === 'CORRECT_SCORE';
+
+  // Correct Score mode state (separate from Normal Predictions draft)
+  const [csScores, setCsScores] = useState<
+    Record<string, { homeScore: number; awayScore: number }>
+  >({});
+  const [csSelectionOrder, setCsSelectionOrder] = useState<string[]>([]);
+  const [csReasons, setCsReasons] = useState<Record<string, string>>({});
 
   // Selected date state: defaults to session stored date or strictly to tomorrow
   const [selectedDate, setSelectedDate] = useState<string>(() => {
@@ -182,7 +194,31 @@ export const GamesScreen: React.FC = () => {
     return [...ordered, ...extras];
   }, [gameSelections, selectionOrder]);
 
-  const hasAnyPredictions = gamesWithPredictions.length > 0;
+  const csSelectionsMap = useMemo<Record<string, PredictionSelection[]>>(() => {
+    const out: Record<string, PredictionSelection[]> = {};
+    for (const [gId, score] of Object.entries(csScores)) {
+      out[gId] = [
+        {
+          code: `CS_${score.homeScore}_${score.awayScore}`,
+          label: `Exact Score ${score.homeScore} - ${score.awayScore}`,
+          category: 'RESULT',
+          spokenText: `${score.homeScore} to ${score.awayScore}`
+        }
+      ];
+    }
+    return out;
+  }, [csScores]);
+
+  const csGamesWithPredictions = useMemo(() => {
+    const ordered = csSelectionOrder.filter((gId) => Boolean(csScores[gId]));
+    const orderedSet = new Set(ordered);
+    const extras = Object.keys(csScores).filter((gId) => !orderedSet.has(gId));
+    return [...ordered, ...extras];
+  }, [csScores, csSelectionOrder]);
+
+  const activeSelectionsMap = isCorrectScoreMode ? csSelectionsMap : gameSelections;
+  const activePredictedGameIds = isCorrectScoreMode ? csGamesWithPredictions : gamesWithPredictions;
+  const hasAnyPredictions = activePredictedGameIds.length > 0;
 
   // Auto-disable showOnlyPredicted if all predictions are cleared
   useEffect(() => {
@@ -206,10 +242,10 @@ export const GamesScreen: React.FC = () => {
   const filteredGames = useMemo(() => {
     let list = games;
     if (showOnlyPredicted) {
-      list = list.filter((g) => (gameSelections[g.id] || []).length > 0);
+      list = list.filter((g) => (activeSelectionsMap[g.id] || []).length > 0);
     }
     return filterGamesBySearchQuery(list, searchQuery);
-  }, [games, searchQuery, showOnlyPredicted, gameSelections]);
+  }, [games, searchQuery, showOnlyPredicted, activeSelectionsMap]);
 
   // Group filtered games into sections by competition
   const sections = useMemo(() => {
@@ -248,14 +284,30 @@ export const GamesScreen: React.FC = () => {
     loadGamesForDate(selectedDate, true, false);
   }, [selectedDate]);
 
-  // Handle device back action to cancel selection mode if active
+  // Handle device back action: cancel selection mode -> exit wizard -> return to Home Hub
   useEffect(() => {
-    if (!isSelectionMode) return;
+    if (!isSelectionMode && !isWizardActive && homeMode === 'HUB') return;
 
     const onBackPress = () => {
-      setIsSelectionMode(false);
-      setSelectedGameIdsForAi([]);
-      return true; // Prevents default back navigation / exiting the app
+      if (isPreviewModalVisible) {
+        return false;
+      }
+      if (isSelectionMode) {
+        setIsSelectionMode(false);
+        setSelectedGameIdsForAi([]);
+        return true;
+      }
+      if (isWizardActive) {
+        setIsWizardActive(false);
+        return true;
+      }
+      if (homeMode !== 'HUB') {
+        setShowOnlyPredicted(false);
+        setSearchQuery('');
+        setHomeMode('HUB');
+        return true;
+      }
+      return false;
     };
 
     const backSubscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
@@ -263,7 +315,7 @@ export const GamesScreen: React.FC = () => {
     return () => {
       backSubscription.remove();
     };
-  }, [isSelectionMode]);
+  }, [isSelectionMode, isWizardActive, isPreviewModalVisible, homeMode]);
 
   const loadGamesForDate = async (
     dateStr: string,
@@ -376,6 +428,39 @@ export const GamesScreen: React.FC = () => {
     setIsGeneratingAi(true);
 
     try {
+      if (isCorrectScoreMode) {
+        const aiScores = await mobileApi.requestAiCorrectScores(matchesToPredict);
+        const nextScores = { ...csScores };
+        const nextReasons = { ...csReasons };
+        const predictedIds = new Set<string>();
+
+        for (const item of aiScores) {
+          nextScores[item.gameId] = {
+            homeScore: item.homeScore,
+            awayScore: item.awayScore
+          };
+          if (item.reason) {
+            nextReasons[item.gameId] = item.reason;
+          }
+          predictedIds.add(item.gameId);
+        }
+
+        setCsScores(nextScores);
+        setCsReasons(nextReasons);
+        setCsSelectionOrder((prev) => {
+          const next = [...prev];
+          for (const id of selectedGameIdsForAi) {
+            if (predictedIds.has(id) && !next.includes(id)) {
+              next.push(id);
+            }
+          }
+          return next;
+        });
+        setIsSelectionMode(false);
+        setSelectedGameIdsForAi([]);
+        return;
+      }
+
       const predictions = await mobileApi.requestAiPredictions(matchesToPredict);
 
       const updatedMap = { ...gameSelections };
@@ -422,6 +507,21 @@ export const GamesScreen: React.FC = () => {
   };
 
   const handleRemoveSelection = (gameId: string, code: string) => {
+    if (isCorrectScoreMode) {
+      setCsScores((prev) => {
+        const next = { ...prev };
+        delete next[gameId];
+        return next;
+      });
+      setCsSelectionOrder((prev) => prev.filter((id) => id !== gameId));
+      setCsReasons((prev) => {
+        const next = { ...prev };
+        delete next[gameId];
+        return next;
+      });
+      return;
+    }
+
     const current = gameSelections[gameId] || [];
     const remaining = current.filter((s) => s.code !== code);
     setGameSelections({
@@ -476,12 +576,54 @@ export const GamesScreen: React.FC = () => {
     }));
   };
 
+  const handleSaveCorrectScore = (
+    score: { homeScore: number; awayScore: number },
+    reason: string
+  ) => {
+    if (!activeGameForPicker) return;
+    const gameId = activeGameForPicker.id;
+    setCsScores((prev) => ({
+      ...prev,
+      [gameId]: score
+    }));
+    setCsSelectionOrder((prev) => (prev.includes(gameId) ? prev : [...prev, gameId]));
+    setCsReasons((prev) => {
+      const next = { ...prev };
+      if (reason) next[gameId] = reason;
+      else delete next[gameId];
+      return next;
+    });
+    setActiveGameForPicker(null);
+  };
+
+  const handleClearCorrectScore = () => {
+    if (!activeGameForPicker) return;
+    const gameId = activeGameForPicker.id;
+    setCsScores((prev) => {
+      const next = { ...prev };
+      delete next[gameId];
+      return next;
+    });
+    setCsSelectionOrder((prev) => prev.filter((id) => id !== gameId));
+    setCsReasons((prev) => {
+      const next = { ...prev };
+      delete next[gameId];
+      return next;
+    });
+    setActiveGameForPicker(null);
+  };
+
   const handleNextToWizard = () => {
-    if (gamesWithPredictions.length === 0) {
-      Alert.alert('No Predictions', 'Please make predictions for at least 1 game before proceeding.');
+    if (activePredictedGameIds.length === 0) {
+      Alert.alert(
+        'No Predictions',
+        isCorrectScoreMode
+          ? 'Please enter an exact score prediction for at least 1 game before proceeding.'
+          : 'Please make predictions for at least 1 game before proceeding.'
+      );
       return;
     }
-    if (gamesWithPredictions.length > 10) {
+    if (activePredictedGameIds.length > 10) {
       Alert.alert('Limit Exceeded', 'A maximum of 10 games can be included in the video.');
       return;
     }
@@ -491,23 +633,66 @@ export const GamesScreen: React.FC = () => {
   const handleStartGeneration = async (settings: VideoSettings) => {
     setIsPreviewLoading(true);
 
-    const formattedPayloadGames = gamesWithPredictions.map((gameId) => {
-      const g = games.find((m) => m.id === gameId);
-      const trimmedReason = gameReasons[gameId]?.trim();
-      return {
-        homeTeam: g?.homeTeam || 'Home',
-        homeTeamLogo: g?.homeTeamLogo,
-        awayTeam: g?.awayTeam || 'Away',
-        awayTeamLogo: g?.awayTeamLogo,
-        competition: g?.competition || 'Competition',
-        competitionLogo: g?.competitionLogo,
-        kickoffTime: g?.kickoffTime || new Date().toISOString(),
-        selections: gameSelections[gameId] || [],
-        reason: trimmedReason || undefined
-      };
-    });
-
     try {
+      if (isCorrectScoreMode) {
+        const csPayloadGames = activePredictedGameIds
+          .map((gameId) => {
+            const g = games.find((m) => m.id === gameId);
+            const sc = csScores[gameId];
+            if (!sc) return null;
+            const trimmedReason = csReasons[gameId]?.trim();
+            return {
+              homeTeam: g?.homeTeam || 'Home',
+              homeTeamLogo: g?.homeTeamLogo,
+              awayTeam: g?.awayTeam || 'Away',
+              awayTeamLogo: g?.awayTeamLogo,
+              competition: g?.competition || 'Competition',
+              competitionLogo: g?.competitionLogo,
+              kickoffTime: g?.kickoffTime || new Date().toISOString(),
+              predictedHomeScore: sc.homeScore,
+              predictedAwayScore: sc.awayScore,
+              reason: trimmedReason || undefined
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+        const res = await mobileApi.generateCorrectScoreVideo({
+          targetDate: selectedDate,
+          games: csPayloadGames,
+          backgroundVideo: settings.backgroundVideo,
+          backgroundAudio: settings.backgroundAudio,
+          voiceActor: settings.voiceActor,
+          customIntroSpeech: settings.customIntroSpeech,
+          thumbnailTimestamp: settings.thumbnailTimestamp,
+          description: settings.description,
+          scheduledPostTime: settings.scheduledPostTime
+        });
+
+        setPreviewJobId(res.jobId);
+        setPreviewGroupId(res.groupId);
+        setPreviewDescription(settings.description);
+        setPreviewThumbTime(settings.thumbnailTimestamp);
+        setPreviewScheduledTime(settings.scheduledPostTime);
+        setIsPreviewModalVisible(true);
+        return;
+      }
+
+      const formattedPayloadGames = gamesWithPredictions.map((gameId) => {
+        const g = games.find((m) => m.id === gameId);
+        const trimmedReason = gameReasons[gameId]?.trim();
+        return {
+          homeTeam: g?.homeTeam || 'Home',
+          homeTeamLogo: g?.homeTeamLogo,
+          awayTeam: g?.awayTeam || 'Away',
+          awayTeamLogo: g?.awayTeamLogo,
+          competition: g?.competition || 'Competition',
+          competitionLogo: g?.competitionLogo,
+          kickoffTime: g?.kickoffTime || new Date().toISOString(),
+          selections: gameSelections[gameId] || [],
+          reason: trimmedReason || undefined
+        };
+      });
+
       const res = await mobileApi.generatePreviewVideo({
         targetDate: selectedDate,
         games: formattedPayloadGames,
@@ -534,6 +719,12 @@ export const GamesScreen: React.FC = () => {
   };
 
   const handleDiscardDraft = () => {
+    if (isCorrectScoreMode) {
+      setCsScores({});
+      setCsSelectionOrder([]);
+      setCsReasons({});
+      return;
+    }
     setGameSelections({});
     setSelectionOrder([]);
     setGameReasons({});
@@ -543,17 +734,81 @@ export const GamesScreen: React.FC = () => {
     draftStorage.clearDraft();
   };
 
+  if (homeMode === 'HUB') {
+    return (
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={styles.hubContainer}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.hubHeader}>
+          <Text style={styles.hubEyebrow}>GOALCAST STUDIO</Text>
+          <Text style={styles.hubTitle}>Create Predictions</Text>
+          <Text style={styles.hubSubtitle}>
+            Choose a video prediction format to load upcoming fixtures
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          style={styles.hubOptionCard}
+          onPress={() => {
+            triggerHaptic();
+            setHomeMode('NORMAL');
+          }}
+          activeOpacity={0.82}
+        >
+          <View style={[styles.hubIconCircle, styles.hubIconNormal]}>
+            <Ionicons name="football-outline" size={28} color="#38bdf8" />
+          </View>
+          <View style={styles.hubOptionBody}>
+            <Text style={styles.hubOptionTitle}>Normal Predictions</Text>
+            <Text style={styles.hubOptionDesc}>
+              Match result (1X2), BTTS, Over/Under goals, Double Chance & Draw No Bet
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={22} color="#64748b" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.hubOptionCard, styles.hubOptionCardGold]}
+          onPress={() => {
+            triggerHaptic();
+            setHomeMode('CORRECT_SCORE');
+          }}
+          activeOpacity={0.82}
+        >
+          <View style={[styles.hubIconCircle, styles.hubIconCorrectScore]}>
+            <Ionicons name="trophy-outline" size={28} color="#fbbf24" />
+          </View>
+          <View style={styles.hubOptionBody}>
+            <View style={styles.hubOptionTitleRow}>
+              <Text style={styles.hubOptionTitle}>Correct Score Predictions</Text>
+              <View style={styles.hubNewBadge}>
+                <Text style={styles.hubNewBadgeText}>NEW</Text>
+              </View>
+            </View>
+            <Text style={styles.hubOptionDesc}>
+              Predict exact final scorelines with quick score pickers or AI exact-score picks
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={22} color="#fbbf24" />
+        </TouchableOpacity>
+      </ScrollView>
+    );
+  }
+
   if (isWizardActive) {
     return (
       <View style={styles.screen}>
         <VideoSettingsWizard
           targetDate={selectedDate}
-          selectedMatchesCount={gamesWithPredictions.length}
+          selectedMatchesCount={activePredictedGameIds.length}
+          videoType={isCorrectScoreMode ? 'CORRECT_SCORE' : 'PREDICTION'}
           availableVideos={availableVideos}
           availableAudio={availableAudio}
           availableVoices={availableVoices}
-          initialSettings={videoSettingsDraft}
-          onSettingsChange={setVideoSettingsDraft}
+          initialSettings={isCorrectScoreMode ? null : videoSettingsDraft}
+          onSettingsChange={isCorrectScoreMode ? undefined : setVideoSettingsDraft}
           onBack={() => setIsWizardActive(false)}
           onPreview={handleStartGeneration}
           isLoading={isPreviewLoading}
@@ -563,6 +818,7 @@ export const GamesScreen: React.FC = () => {
           visible={isPreviewModalVisible}
           jobId={previewJobId}
           groupId={previewGroupId}
+          videoType={isCorrectScoreMode ? 'CORRECT_SCORE' : 'PREDICTION'}
           description={previewDescription}
           thumbnailTimestamp={previewThumbTime}
           scheduledPostTime={previewScheduledTime}
@@ -583,6 +839,27 @@ export const GamesScreen: React.FC = () => {
 
   return (
     <View style={styles.screen}>
+      {/* Mode Navigation Header */}
+      <View style={styles.modeHeaderBar}>
+        <TouchableOpacity
+          style={styles.modeBackBtn}
+          onPress={() => {
+            triggerHaptic();
+            setIsSelectionMode(false);
+            setSelectedGameIdsForAi([]);
+            setShowOnlyPredicted(false);
+            setSearchQuery('');
+            setHomeMode('HUB');
+          }}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Ionicons name="arrow-back" size={20} color={THEME.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.modeHeaderTitle}>
+          {isCorrectScoreMode ? 'Correct Score Predictions' : 'Normal Predictions'}
+        </Text>
+      </View>
+
       {/* Search Bar: Placed at the top */}
       {!isLoadingGames && !fetchError && games.length > 0 && (
         <View style={styles.searchContainer}>
@@ -888,7 +1165,7 @@ export const GamesScreen: React.FC = () => {
           renderItem={({ item }) => (
             <CompetitionCard
               section={item}
-              gameSelections={gameSelections}
+              gameSelections={activeSelectionsMap}
               selectedGameIdsForAi={selectedGameIdsForAi}
               selectionModeEnabled={isSelectionMode}
               onToggleSelectForAi={handleToggleSelectForAi}
@@ -901,13 +1178,15 @@ export const GamesScreen: React.FC = () => {
       )}
 
       {/* Bottom Sticky Action: Next to Video Settings */}
-      {gamesWithPredictions.length > 0 && (
+      {activePredictedGameIds.length > 0 && (
         <View style={styles.bottomBar}>
           <View>
             <Text style={styles.bottomBarCount}>
-              {gamesWithPredictions.length}/10 matches predicted
+              {activePredictedGameIds.length}/10 matches predicted
             </Text>
-            <Text style={styles.bottomBarSub}>Ready to generate Reel</Text>
+            <Text style={styles.bottomBarSub}>
+              {isCorrectScoreMode ? 'Ready for Exact Score Reel' : 'Ready to generate Reel'}
+            </Text>
           </View>
           <TouchableOpacity style={styles.nextBtn} onPress={handleNextToWizard}>
             <Text style={styles.nextBtnText}>Next: Video Setup →</Text>
@@ -915,17 +1194,29 @@ export const GamesScreen: React.FC = () => {
         </View>
       )}
 
-      {/* Prediction Picker Modal */}
-      <PredictionPickerModal
-        visible={activeGameForPicker !== null}
-        game={activeGameForPicker}
-        currentSelections={activeGameForPicker ? gameSelections[activeGameForPicker.id] || [] : []}
-        currentReason={activeGameForPicker ? gameReasons[activeGameForPicker.id] || '' : ''}
-        availableOptions={bettingOptions}
-        onClose={() => setActiveGameForPicker(null)}
-        onConfirm={handleConfirmModalSelections}
-        onReasonChange={handleModalReasonChange}
-      />
+      {/* Picker Modal: Exact Score Stepper OR Normal Betting Markets */}
+      {isCorrectScoreMode ? (
+        <CorrectScorePickerModal
+          visible={activeGameForPicker !== null}
+          game={activeGameForPicker}
+          initialScore={activeGameForPicker ? csScores[activeGameForPicker.id] || null : null}
+          initialReason={activeGameForPicker ? csReasons[activeGameForPicker.id] || '' : ''}
+          onClose={() => setActiveGameForPicker(null)}
+          onSave={handleSaveCorrectScore}
+          onClear={handleClearCorrectScore}
+        />
+      ) : (
+        <PredictionPickerModal
+          visible={activeGameForPicker !== null}
+          game={activeGameForPicker}
+          currentSelections={activeGameForPicker ? gameSelections[activeGameForPicker.id] || [] : []}
+          currentReason={activeGameForPicker ? gameReasons[activeGameForPicker.id] || '' : ''}
+          availableOptions={bettingOptions}
+          onClose={() => setActiveGameForPicker(null)}
+          onConfirm={handleConfirmModalSelections}
+          onReasonChange={handleModalReasonChange}
+        />
+      )}
 
       {/* AI Loading Overlay */}
       <Modal
@@ -1405,5 +1696,117 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     lineHeight: 18
+  },
+  hubContainer: {
+    paddingHorizontal: 18,
+    paddingTop: 28,
+    paddingBottom: 32,
+    gap: 16
+  },
+  hubHeader: {
+    marginBottom: 8
+  },
+  hubEyebrow: {
+    color: THEME.colors.primary,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    marginBottom: 6
+  },
+  hubTitle: {
+    color: THEME.colors.textPrimary,
+    fontSize: 26,
+    fontWeight: '900',
+    marginBottom: 6
+  },
+  hubSubtitle: {
+    color: '#94a3b8',
+    fontSize: 14,
+    lineHeight: 20
+  },
+  hubOptionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0f172a',
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: 'rgba(56, 189, 248, 0.35)',
+    padding: 18,
+    gap: 14
+  },
+  hubOptionCardGold: {
+    borderColor: 'rgba(251, 191, 36, 0.45)'
+  },
+  hubIconCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  hubIconNormal: {
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.35)'
+  },
+  hubIconCorrectScore: {
+    backgroundColor: 'rgba(251, 191, 36, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.35)'
+  },
+  hubOptionBody: {
+    flex: 1
+  },
+  hubOptionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  hubOptionTitle: {
+    color: '#f8fafc',
+    fontSize: 16,
+    fontWeight: '800',
+    marginBottom: 4
+  },
+  hubOptionDesc: {
+    color: '#94a3b8',
+    fontSize: 12.5,
+    lineHeight: 18
+  },
+  hubNewBadge: {
+    backgroundColor: 'rgba(251, 191, 36, 0.2)',
+    borderWidth: 1,
+    borderColor: '#fbbf24',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginBottom: 4
+  },
+  hubNewBadgeText: {
+    color: '#fbbf24',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.6
+  },
+  modeHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 6,
+    gap: 10
+  },
+  modeBackBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#1e293b',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  modeHeaderTitle: {
+    color: THEME.colors.textPrimary,
+    fontSize: 16,
+    fontWeight: '800'
   }
 });

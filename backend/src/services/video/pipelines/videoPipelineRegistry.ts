@@ -1,6 +1,7 @@
 import { VideoComposerResult } from '../videoComposer';
 import { predictionVideoPipeline } from './predictionVideoPipeline';
 import { recapVideoPipeline } from './recapVideoPipeline';
+import { correctScoreVideoPipeline } from './correctScoreVideoPipeline';
 import {
   BaseVideoRenderInput,
   IVideoPipeline,
@@ -19,6 +20,7 @@ export class VideoPipelineRegistry {
   constructor() {
     this.register(predictionVideoPipeline);
     this.register(recapVideoPipeline);
+    this.register(correctScoreVideoPipeline);
   }
 
   public register<TInput extends BaseVideoRenderInput>(pipeline: IVideoPipeline<TInput>): void {

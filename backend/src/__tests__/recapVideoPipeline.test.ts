@@ -2,12 +2,74 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { videoPipelineRegistry, VideoPipelineRegistry } from '../services/video/pipelines/videoPipelineRegistry';
 import { recapVideoPipeline } from '../services/video/pipelines/recapVideoPipeline';
+import { correctScoreVideoPipeline } from '../services/video/pipelines/correctScoreVideoPipeline';
 import { VideoValidationError } from '../services/video/pipelines/videoTypes';
+import { evaluateSelectionFromScore } from '../services/predictions/scoreEvaluator';
 
-test('VideoPipelineRegistry: registers PREDICTION and RECAP and supports custom video types', () => {
+test('VideoPipelineRegistry: registers PREDICTION, RECAP, and CORRECT_SCORE and supports custom video types', () => {
   const types = videoPipelineRegistry.listTypes();
   assert.ok(types.includes('PREDICTION'));
   assert.ok(types.includes('RECAP'));
+  assert.ok(types.includes('CORRECT_SCORE'));
+
+  // Exact score evaluation in scoreEvaluator
+  assert.equal(evaluateSelectionFromScore('CS_2_1', 2, 1), 'HIT');
+  assert.equal(evaluateSelectionFromScore('CS_2_1', 2, 0), 'MISS');
+
+  // CorrectScoreVideoPipeline validation & scripts
+  assert.throws(
+    () =>
+      correctScoreVideoPipeline.validate({
+        type: 'CORRECT_SCORE',
+        jobId: 'cs_1',
+        targetDate: '2026-12-05',
+        games: []
+      }),
+    VideoValidationError
+  );
+  assert.doesNotThrow(() =>
+    correctScoreVideoPipeline.validate({
+      type: 'CORRECT_SCORE',
+      jobId: 'cs_2',
+      targetDate: '2026-12-05',
+      games: [
+        {
+          homeTeam: 'Arsenal',
+          awayTeam: 'Chelsea',
+          competition: 'Premier League',
+          kickoffTime: '2026-12-05T17:00:00Z',
+          predictedHomeScore: 2,
+          predictedAwayScore: 1
+        }
+      ]
+    })
+  );
+  const csIntro = correctScoreVideoPipeline.buildIntroSpeech(4, '2026-12-05');
+  assert.match(csIntro, /^These are our best picks for 4 exact scores for /i);
+
+  const csMatchIntro = correctScoreVideoPipeline.buildMatchIntroSpeech(0, {
+    homeTeam: 'Arsenal',
+    awayTeam: 'Chelsea',
+    competition: 'Premier League',
+    kickoffTime: '2026-12-05T17:00:00Z',
+    predictedHomeScore: 2,
+    predictedAwayScore: 1
+  });
+  assert.equal(csMatchIntro, 'Match 1: Arsenal versus Chelsea.');
+  assert.ok(!csMatchIntro.includes('Premier League'));
+
+  const csOutro = correctScoreVideoPipeline.buildOutroSpeech();
+  assert.ok(!/\b(cash|bet|betting|wager|slip|gambl)\b/i.test(csOutro));
+
+  const revealSpeech = correctScoreVideoPipeline.buildScoreRevealSpeech({
+    homeTeam: 'Arsenal',
+    awayTeam: 'Chelsea',
+    competition: 'Premier League',
+    kickoffTime: '2026-12-05T17:00:00Z',
+    predictedHomeScore: 2,
+    predictedAwayScore: 1
+  });
+  assert.match(revealSpeech, /2 to 1 win for Arsenal/);
 
   const customRegistry = new VideoPipelineRegistry();
   customRegistry.register({

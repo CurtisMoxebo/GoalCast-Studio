@@ -151,6 +151,63 @@ export class MobileApiService {
     return res.json();
   }
 
+  async requestAiCorrectScores(games: UpcomingGame[]): Promise<
+    Array<{
+      gameId: string;
+      homeTeam: string;
+      awayTeam: string;
+      homeScore: number;
+      awayScore: number;
+      confidence?: number;
+      reason?: string;
+    }>
+  > {
+    const res = await fetch(`${this.baseUrl}/api/predictions/ai-correct-scores`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ games })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to generate AI correct score predictions');
+    }
+    return data.predictions || [];
+  }
+
+  async generateCorrectScoreVideo(payload: {
+    targetDate: string;
+    games: Array<{
+      homeTeam: string;
+      homeTeamLogo?: string;
+      awayTeam: string;
+      awayTeamLogo?: string;
+      competition: string;
+      competitionLogo?: string;
+      kickoffTime: string;
+      predictedHomeScore: number;
+      predictedAwayScore: number;
+      reason?: string;
+    }>;
+    backgroundVideo: string;
+    backgroundAudio: string;
+    voiceActor: string;
+    customIntroSpeech?: string;
+    thumbnailTimestamp: number;
+    description: string;
+    scheduledPostTime?: string;
+  }): Promise<{ jobId: string; groupId: string; videoType: 'CORRECT_SCORE'; status: string }> {
+    const res = await fetch(`${this.baseUrl}/api/video/correct-score`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to start correct score video generation');
+    }
+    return res.json();
+  }
+
   async scheduleSocialPost(payload: {
     groupId: string;
     jobId?: string;

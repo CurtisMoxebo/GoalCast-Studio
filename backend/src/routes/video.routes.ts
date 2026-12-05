@@ -401,4 +401,148 @@ router.post('/recap', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
+/**
+ * POST /api/video/correct-score
+ * Initiates Correct Score prediction video generation via VideoPipelineRegistry,
+ * saves PredictionGroup in PREVIEW status so it integrates with History & Social Publishing.
+ */
+router.post('/correct-score', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const {
+      targetDate,
+      games,
+      backgroundVideo = DEFAULT_BACKGROUND_VIDEO,
+      backgroundAudio = DEFAULT_BACKGROUND_AUDIO,
+      voiceActor = DEFAULT_VOICE_ACTOR,
+      customIntroSpeech = '',
+      thumbnailTimestamp = DEFAULT_THUMBNAIL_TIMESTAMP,
+      description = '',
+      scheduledPostTime
+    } = req.body || {};
+
+    if (!Array.isArray(games) || games.length === 0) {
+      res.status(400).json({ error: 'Please select at least one game with a predicted score.' });
+      return;
+    }
+
+    const jobId = `cs_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const safeTargetDate =
+      typeof targetDate === 'string' && targetDate.trim()
+        ? targetDate.trim()
+        : new Date(Date.now() + 86400000).toISOString().split('T')[0];
+
+    const mappedGames = games.map((g: any, index: number) => {
+      const h = Number(g.predictedHomeScore);
+      const a = Number(g.predictedAwayScore);
+      return {
+        homeTeam: g.homeTeam,
+        homeTeamLogo: g.homeTeamLogo || undefined,
+        awayTeam: g.awayTeam,
+        awayTeamLogo: g.awayTeamLogo || undefined,
+        competition: g.competition || 'Football',
+        competitionLogo: g.competitionLogo || undefined,
+        kickoffTime: g.kickoffTime || new Date().toISOString(),
+        orderIndex: index,
+        predictedHomeScore: h,
+        predictedAwayScore: a,
+        reason: typeof g.reason === 'string' && g.reason.trim() ? g.reason.trim() : undefined
+      };
+    });
+
+    const renderRequest = {
+      type: 'CORRECT_SCORE' as const,
+      jobId,
+      targetDate: safeTargetDate,
+      games: mappedGames,
+      backgroundVideo,
+      backgroundAudio,
+      voiceActor,
+      customIntroSpeech:
+        typeof customIntroSpeech === 'string' ? customIntroSpeech.trim() : undefined,
+      thumbnailTimestamp: parseFloat(thumbnailTimestamp) || DEFAULT_THUMBNAIL_TIMESTAMP,
+      onProgress: (pct: number, msg: string) => {
+        videoJobManager.updateProgress(jobId, pct, msg);
+      }
+    };
+
+    // Validate before creating DB record or queuing render
+    videoPipelineRegistry.validate(renderRequest);
+
+    let savedGroupId = jobId;
+    try {
+      const created = await prisma.predictionGroup.create({
+        data: {
+          status: 'PREVIEW',
+          targetDate: new Date(safeTargetDate),
+          description: description || `Exact score predictions for ${safeTargetDate}`,
+          backgroundVideo,
+          backgroundAudio,
+          voiceActor,
+          thumbnailTimestamp: parseFloat(thumbnailTimestamp) || DEFAULT_THUMBNAIL_TIMESTAMP,
+          scheduledPostTime: scheduledPostTime ? new Date(scheduledPostTime) : null,
+          games: {
+            create: mappedGames.map((g: any) => ({
+              homeTeam: g.homeTeam,
+              homeTeamLogo: g.homeTeamLogo || null,
+              awayTeam: g.awayTeam,
+              awayTeamLogo: g.awayTeamLogo || null,
+              competition: g.competition,
+              competitionLogo: g.competitionLogo || null,
+              kickoffTime: new Date(g.kickoffTime),
+              orderIndex: g.orderIndex,
+              reason: g.reason || null,
+              selections: {
+                create: [
+                  {
+                    category: 'RESULT',
+                    code: `CS_${g.predictedHomeScore}_${g.predictedAwayScore}`,
+                    label: `Exact Score ${g.predictedHomeScore} - ${g.predictedAwayScore}`,
+                    spokenText: `${g.predictedHomeScore} to ${g.predictedAwayScore}`
+                  }
+                ]
+              }
+            }))
+          }
+        }
+      });
+      savedGroupId = created.id;
+    } catch (dbErr) {
+      console.warn('[VideoCorrectScoreRoute] DB save skipped:', dbErr);
+    }
+
+    videoJobManager.createJob(jobId);
+
+    // Launch correct score video rendering in background
+    (async () => {
+      try {
+        const result = await videoPipelineRegistry.render(renderRequest);
+        videoJobManager.completeJob(jobId, result);
+      } catch (err: any) {
+        console.error('[VideoCorrectScoreRoute] Correct score render failed:', err);
+        videoJobManager.failJob(jobId, err?.message || 'Correct score rendering error');
+      }
+    })();
+
+    res.json({
+      success: true,
+      jobId,
+      groupId: savedGroupId,
+      videoType: 'CORRECT_SCORE',
+      status: 'PREVIEW',
+      progressUrl: `/api/video/progress/${jobId}`,
+      downloadUrl: `/api/video/download/${jobId}`
+    });
+  } catch (error: any) {
+    if (error instanceof VideoValidationError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    console.error('[VideoCorrectScoreRoute] Error initiating correct score video:', error);
+    res.status(500).json({
+      error: 'Failed to start correct score video generation',
+      details: error?.message || 'Internal error'
+    });
+  }
+});
+
 export default router;

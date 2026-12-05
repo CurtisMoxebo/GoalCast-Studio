@@ -103,7 +103,7 @@ interface PreviewModalProps {
   visible: boolean;
   jobId: string | null;
   groupId: string | null;
-  videoType?: 'PREDICTION' | 'RECAP';
+  videoType?: 'PREDICTION' | 'RECAP' | 'CORRECT_SCORE';
   description: string;
   thumbnailTimestamp: number;
   scheduledPostTime?: string;
@@ -314,7 +314,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
       const filename =
         videoType === 'RECAP'
           ? `goalcast_recap_${groupId || jobId || Date.now()}.mp4`
-          : `goalcast_${groupId || jobId || Date.now()}.mp4`;
+          : videoType === 'CORRECT_SCORE'
+            ? `goalcast_cs_${groupId || jobId || Date.now()}.mp4`
+            : `goalcast_${groupId || jobId || Date.now()}.mp4`;
       await saveMediaToDevice({
         sourceUri: localVideoUri,
         filename,
