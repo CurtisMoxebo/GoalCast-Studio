@@ -28,6 +28,7 @@ import {
 } from '../services/draftStorage';
 import {
   getUserTimezone,
+  getTodayDateString,
   getTomorrowDateString,
   formatNavDisplayDate,
   getNextDayString,
@@ -238,14 +239,21 @@ export const GamesScreen: React.FC = () => {
   // Active game for modal picker
   const [activeGameForPicker, setActiveGameForPicker] = useState<UpcomingGame | null>(null);
 
-  // Filter games based on predictions filter and search query
+  // Filter games based on today's not-yet-started kickoff rule, predictions filter, and search query
   const filteredGames = useMemo(() => {
     let list = games;
+    if (selectedDate === getTodayDateString()) {
+      const nowMs = Date.now();
+      list = list.filter((g) => {
+        const kickoffMs = new Date(g.kickoffTime).getTime();
+        return !isNaN(kickoffMs) && kickoffMs > nowMs;
+      });
+    }
     if (showOnlyPredicted) {
       list = list.filter((g) => (activeSelectionsMap[g.id] || []).length > 0);
     }
     return filterGamesBySearchQuery(list, searchQuery);
-  }, [games, searchQuery, showOnlyPredicted, activeSelectionsMap]);
+  }, [games, selectedDate, searchQuery, showOnlyPredicted, activeSelectionsMap]);
 
   // Group filtered games into sections by competition
   const sections = useMemo(() => {

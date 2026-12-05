@@ -68,8 +68,12 @@ test('Mobile Regression: getSelectableFutureDates starts strictly tomorrow', () 
 });
 
 test('Mobile Regression: Date Navigation helpers', () => {
+  const today = formatDateToISO(new Date());
   const tomorrow = getTomorrowDateString();
-  assert.equal(canGoBackDate(tomorrow), false, 'Cannot go back from tomorrow');
+  assert.equal(canGoBackDate(today), false, 'Cannot go back before today');
+  assert.equal(formatNavDisplayDate(today), 'Today');
+  assert.equal(canGoBackDate(tomorrow), true, 'Can go back from tomorrow to today');
+  assert.equal(getPreviousDayString(tomorrow), today);
   assert.equal(formatNavDisplayDate(tomorrow), 'Tomorrow');
 
   const dayAfter = getNextDayString(tomorrow);

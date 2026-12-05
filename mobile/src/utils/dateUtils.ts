@@ -10,6 +10,13 @@ export function getUserTimezone(): string {
 }
 
 /**
+ * Get today's date string in YYYY-MM-DD format
+ */
+export function getTodayDateString(): string {
+  return formatDateToISO(new Date());
+}
+
+/**
  * Get tomorrow's date string in YYYY-MM-DD format
  */
 export function getTomorrowDateString(): string {
@@ -106,10 +113,13 @@ export function formatMatchTime(isoString: string): string {
 
 /**
  * Format date for top date navigation selector.
- * If targetDate is tomorrow, returns "Tomorrow".
- * If not tomorrow, returns formatted date like "Sat Nov 21".
+ * Returns "Today" for today, "Tomorrow" for tomorrow, else formatted date like "Sat Nov 21".
  */
 export function formatNavDisplayDate(dateStr: string): string {
+  const today = getTodayDateString();
+  if (dateStr === today) {
+    return 'Today';
+  }
   const tomorrow = getTomorrowDateString();
   if (dateStr === tomorrow) {
     return 'Tomorrow';
@@ -145,11 +155,12 @@ export function getPreviousDayString(dateStr: string): string {
 
 /**
  * Check if user is allowed to navigate backward.
- * Strictly blocked if target date is tomorrow or earlier (cannot go to current or past days).
+ * Allows going back to today (to load today's not-yet-started games),
+ * while strictly blocking past days before today.
  */
 export function canGoBackDate(dateStr: string): boolean {
-  const tomorrow = getTomorrowDateString();
-  return dateStr > tomorrow;
+  const today = getTodayDateString();
+  return dateStr > today;
 }
 
 /**

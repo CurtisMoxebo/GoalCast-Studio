@@ -4,29 +4,28 @@ import { getAIService } from '../services/ai/aiFactory';
 const router = Router();
 
 /**
- * Validate that the requested date is strictly after today (next day onwards)
+ * Returns today's date string (YYYY-MM-DD) in the requested timezone.
  */
-function isValidFutureDate(dateStr: string, timezone: string): boolean {
+function getTodayInTimezone(timezone: string): string {
   try {
-    // Current date in user's timezone
-    const now = new Date();
     const formatter = new Intl.DateTimeFormat('en-CA', {
       timeZone: timezone || 'UTC',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit'
     });
-    const todayStr = formatter.format(now); // e.g. "2026-11-19"
-
-    // Target date must be strictly greater than todayStr
-    return dateStr > todayStr;
+    return formatter.format(new Date());
   } catch {
-    // Fallback comparison
-    const target = new Date(dateStr);
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-    return target.getTime() > today.getTime();
+    return new Date().toISOString().split('T')[0];
   }
+}
+
+/**
+ * Validate that the requested date is today or in the future (rejects strictly past dates).
+ */
+function isValidUpcomingDate(dateStr: string, timezone: string): boolean {
+  const todayStr = getTodayInTimezone(timezone);
+  return dateStr >= todayStr;
 }
 
 /**
@@ -44,18 +43,30 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
       targetDate = tomorrow.toISOString().split('T')[0];
     }
 
-    if (!isValidFutureDate(targetDate, timezone)) {
+    if (!isValidUpcomingDate(targetDate, timezone)) {
       res.status(400).json({
-        error: 'Invalid date. You can only load matches happening tomorrow or in the future.'
+        error: 'Invalid date. You can only load matches happening today or in the future.'
       });
       return;
     }
 
-    console.log(`[GamesRoute] 📅 Querying fixtures for targetDate="${targetDate}", timezone="${timezone}"`);
+    const todayStr = getTodayInTimezone(timezone);
+    const isToday = targetDate === todayStr;
+
+    console.log(`[GamesRoute] 📅 Querying fixtures for targetDate="${targetDate}", timezone="${timezone}" (isToday=${isToday})`);
 
     const ai = getAIService();
     console.log(`[GamesRoute] 🤖 Using AI Service provider: "${ai.providerName}"`);
-    const games = await ai.fetchUpcomingGames(targetDate, timezone);
+    const fetchedGames = await ai.fetchUpcomingGames(targetDate, timezone);
+
+    // For today's date, strictly return only games that have NOT started yet
+    const nowMs = Date.now();
+    const games = isToday
+      ? fetchedGames.filter((g) => {
+          const kickoffMs = new Date(g.kickoffTime).getTime();
+          return !isNaN(kickoffMs) && kickoffMs > nowMs;
+        })
+      : fetchedGames;
 
     console.log(`[GamesRoute] ✅ Found ${games.length} matches for ${targetDate}`);
     if (games.length > 0) {

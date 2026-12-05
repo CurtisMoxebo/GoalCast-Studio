@@ -115,7 +115,7 @@ test('Regression API: GET /api/predictions/options', async () => {
   assert.equal(res.body.rules.maxGamesPredicted, 10);
 });
 
-test('Regression API: GET /api/games rejects past or today dates', async () => {
+test('Regression API: GET /api/games rejects past dates and allows today (unstarted matches only)', async () => {
   // Yesterday
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
@@ -123,12 +123,14 @@ test('Regression API: GET /api/games rejects past or today dates', async () => {
 
   const resPast = await request(app).get(`/api/games?date=${yStr}`);
   assert.equal(resPast.status, 400);
-  assert.ok(resPast.body.error.includes('tomorrow or in the future'));
+  assert.ok(resPast.body.error.includes('today or in the future'));
 
-  // Today
+  // Today (allowed — filters out already-started games)
   const todayStr = new Date().toISOString().split('T')[0];
   const resToday = await request(app).get(`/api/games?date=${todayStr}`);
-  assert.equal(resToday.status, 400);
+  assert.equal(resToday.status, 200);
+  assert.equal(resToday.body.success, true);
+  assert.ok(Array.isArray(resToday.body.games));
 });
 
 test('Regression API: GET /api/games accepts future date and returns fixtures', async () => {
