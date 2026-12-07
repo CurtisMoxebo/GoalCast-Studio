@@ -5,6 +5,7 @@ import {
   evaluateGameStatusFromScore,
   evaluateGroupStatusFromScores
 } from '../services/predictions/scoreEvaluator';
+import { overlayGenerator } from '../services/video/overlayGenerator';
 
 test('ScoreEvaluator: missing homeScore or awayScore always returns PENDING', () => {
   assert.equal(evaluateGameStatusFromScore({ selections: [{ code: 'BTTS_YES' }], homeScore: null, awayScore: null }), 'PENDING');
@@ -90,5 +91,32 @@ test('ScoreEvaluator: multi-selection game and group status aggregation', () => 
       { selections: [{ code: 'HOME_OVER_1.5_GOALS' }], homeScore: null, awayScore: null }
     ]),
     'PENDING'
+  );
+});
+
+test('OverlayGenerator.formatShortPrediction: preserves Home/Away for team goals & corners', () => {
+  assert.equal(
+    overlayGenerator.formatShortPrediction('HOME_OVER_0.5_GOALS', 'Home Team Over 0.5 Goals'),
+    'Home Over 0.5'
+  );
+  assert.equal(
+    overlayGenerator.formatShortPrediction('AWAY_OVER_1.5_GOALS', 'Away Team Over 1.5 Goals'),
+    'Away Over 1.5'
+  );
+  assert.equal(
+    overlayGenerator.formatShortPrediction('HOME_UNDER_1.5_GOALS', 'Home Team Under 1.5 Goals'),
+    'Home Under 1.5'
+  );
+  assert.equal(
+    overlayGenerator.formatShortPrediction('AWAY_UNDER_0.5_GOALS', 'Away Team Under 0.5 Goals'),
+    'Away Under 0.5'
+  );
+  assert.equal(
+    overlayGenerator.formatShortPrediction('OVER_2.5_GOALS', 'Over 2.5 Goals'),
+    'Over 2.5'
+  );
+  assert.equal(
+    overlayGenerator.formatShortPrediction('CS_2_1', 'Exact Score 2 - 1'),
+    'CS 2-1'
   );
 });

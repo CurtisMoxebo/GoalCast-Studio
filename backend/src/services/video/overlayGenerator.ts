@@ -127,33 +127,65 @@ export class OverlayGenerator {
     if (rawCode === '1_DNB' || rawCode === '1 DNB') return '1 DNB';
     if (rawCode === '2_DNB' || rawCode === '2 DNB') return '2 DNB';
 
-    // 2. Over / Under goal patterns (e.g. OVER_2_5_GOALS -> Over 2.5)
-    const overMatch = rawCode.match(/^OVER_([0-9]+)_([0-9]+)_GOALS$/);
+    // 1b. Exact / Correct Score (e.g. CS_2_1 -> CS 2-1)
+    const csMatch = rawCode.match(/^(?:CS|CORRECT_SCORE)_(\d+)_(\d+)$/);
+    if (csMatch) return `CS ${csMatch[1]}-${csMatch[2]}`;
+
+    // 2. Team Over / Under goals (supports both dot and underscore: HOME_OVER_0.5_GOALS & HOME_OVER_0_5_GOALS)
+    const homeOver = rawCode.match(/^HOME_OVER_([0-9]+)[._]([0-9]+)_GOALS$/);
+    if (homeOver) return `Home Over ${homeOver[1]}.${homeOver[2]}`;
+    const homeUnder = rawCode.match(/^HOME_UNDER_([0-9]+)[._]([0-9]+)_GOALS$/);
+    if (homeUnder) return `Home Under ${homeUnder[1]}.${homeUnder[2]}`;
+    const awayOver = rawCode.match(/^AWAY_OVER_([0-9]+)[._]([0-9]+)_GOALS$/);
+    if (awayOver) return `Away Over ${awayOver[1]}.${awayOver[2]}`;
+    const awayUnder = rawCode.match(/^AWAY_UNDER_([0-9]+)[._]([0-9]+)_GOALS$/);
+    if (awayUnder) return `Away Under ${awayUnder[1]}.${awayUnder[2]}`;
+
+    // 3. Total Match Over / Under goals (supports both dot and underscore)
+    const overMatch = rawCode.match(/^OVER_([0-9]+)[._]([0-9]+)_GOALS$/);
     if (overMatch) return `Over ${overMatch[1]}.${overMatch[2]}`;
-    const underMatch = rawCode.match(/^UNDER_([0-9]+)_([0-9]+)_GOALS$/);
+    const underMatch = rawCode.match(/^UNDER_([0-9]+)[._]([0-9]+)_GOALS$/);
     if (underMatch) return `Under ${underMatch[1]}.${underMatch[2]}`;
 
-    // Team Over/Under
-    const homeOver = rawCode.match(/^HOME_OVER_([0-9]+)_([0-9]+)_GOALS$/);
-    if (homeOver) return `Home O ${homeOver[1]}.${homeOver[2]}`;
-    const awayOver = rawCode.match(/^AWAY_OVER_([0-9]+)_([0-9]+)_GOALS$/);
-    if (awayOver) return `Away O ${awayOver[1]}.${awayOver[2]}`;
+    // 4. Corners (Team & Match, supports both dot and underscore)
+    const homeCornerOver = rawCode.match(/^HOME_OVER_([0-9]+)[._]([0-9]+)_CORNERS$/);
+    if (homeCornerOver) return `Home Corners > ${homeCornerOver[1]}.${homeCornerOver[2]}`;
+    const homeCornerUnder = rawCode.match(/^HOME_UNDER_([0-9]+)[._]([0-9]+)_CORNERS$/);
+    if (homeCornerUnder) return `Home Corners < ${homeCornerUnder[1]}.${homeCornerUnder[2]}`;
+    const awayCornerOver = rawCode.match(/^AWAY_OVER_([0-9]+)[._]([0-9]+)_CORNERS$/);
+    if (awayCornerOver) return `Away Corners > ${awayCornerOver[1]}.${awayCornerOver[2]}`;
+    const awayCornerUnder = rawCode.match(/^AWAY_UNDER_([0-9]+)[._]([0-9]+)_CORNERS$/);
+    if (awayCornerUnder) return `Away Corners < ${awayCornerUnder[1]}.${awayCornerUnder[2]}`;
+    const cornerOver = rawCode.match(/^(?:CORNERS_OVER_([0-9]+)[._]([0-9]+)|OVER_([0-9]+)[._]([0-9]+)_CORNERS)$/);
+    if (cornerOver) {
+      const a = cornerOver[1] || cornerOver[3];
+      const b = cornerOver[2] || cornerOver[4];
+      return `Corners > ${a}.${b}`;
+    }
+    const cornerUnder = rawCode.match(/^(?:CORNERS_UNDER_([0-9]+)[._]([0-9]+)|UNDER_([0-9]+)[._]([0-9]+)_CORNERS)$/);
+    if (cornerUnder) {
+      const a = cornerUnder[1] || cornerUnder[3];
+      const b = cornerUnder[2] || cornerUnder[4];
+      return `Corners < ${a}.${b}`;
+    }
 
-    // Corners
-    const cornerOver = rawCode.match(/^CORNERS_OVER_([0-9]+)_([0-9]+)$/);
-    if (cornerOver) return `Corners > ${cornerOver[1]}.${cornerOver[2]}`;
-
-    // 3. Fallback from label
+    // 5. Fallback from label (preserving Home / Away prefix when present)
     if (/both teams to score/i.test(rawLabel)) {
       return /no/i.test(rawLabel) ? 'BTTS NO' : 'BTTS';
     }
     const labelCodeMatch = rawLabel.match(/\((1X|X2|12|1 DNB|2 DNB|1|2|X)\)/i);
     if (labelCodeMatch) return labelCodeMatch[1].toUpperCase();
 
+    const teamPrefix = /\bhome\b/i.test(rawLabel)
+      ? 'Home '
+      : /\baway\b/i.test(rawLabel)
+        ? 'Away '
+        : '';
+
     const labelOverMatch = rawLabel.match(/Over\s+([0-9]+\.?[0-9]*)/i);
-    if (labelOverMatch) return `Over ${labelOverMatch[1]}`;
+    if (labelOverMatch) return `${teamPrefix}Over ${labelOverMatch[1]}`;
     const labelUnderMatch = rawLabel.match(/Under\s+([0-9]+\.?[0-9]*)/i);
-    if (labelUnderMatch) return `Under ${labelUnderMatch[1]}`;
+    if (labelUnderMatch) return `${teamPrefix}Under ${labelUnderMatch[1]}`;
 
     if (/to win/i.test(rawLabel)) {
       if (/home|1\b/i.test(rawLabel)) return '1';
