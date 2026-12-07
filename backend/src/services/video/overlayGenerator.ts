@@ -869,8 +869,20 @@ export class OverlayGenerator {
 
     const rowsSvg = games.map((game, i) => {
       const rowY = i * rowHeight;
-      const home = this.escapeXml(game.homeTeam);
-      const away = this.escapeXml(game.awayTeam);
+      const hasScore =
+        game.homeScore !== null &&
+        game.homeScore !== undefined &&
+        game.awayScore !== null &&
+        game.awayScore !== undefined;
+      const maxTeamChars = hasScore ? 18 : 22;
+      const rawHome = String(game.homeTeam || '');
+      const rawAway = String(game.awayTeam || '');
+      const home = this.escapeXml(
+        rawHome.length > maxTeamChars ? `${rawHome.slice(0, maxTeamChars - 1)}…` : rawHome
+      );
+      const away = this.escapeXml(
+        rawAway.length > maxTeamChars ? `${rawAway.slice(0, maxTeamChars - 1)}…` : rawAway
+      );
       const outcome = evaluateGameStatusFromScore(game);
 
       const shortPred =
@@ -955,6 +967,26 @@ export class OverlayGenerator {
         ? `<line x1="20" y1="${rowY + rowHeight}" x2="${tableWidth - 20}" y2="${rowY + rowHeight}" stroke="#cbd5e1" stroke-width="2"/>`
         : '';
 
+      const scoreBoxW = 58;
+      const scoreBoxH = Math.min(54, Math.round(rowHalf - 16));
+      const scoreBoxX = tableWidth - badgeWidth - scoreBoxW - 34;
+      const homeScoreBoxY = Math.round(rowY + (rowHalf - scoreBoxH) / 2);
+      const awayScoreBoxY = Math.round(rowY + rowHalf + (rowHalf - scoreBoxH) / 2);
+      const scoreFontSize = Math.min(34, nameFontSize + 4);
+      const homeScoreTextY = Math.round(homeScoreBoxY + scoreBoxH / 2 + scoreFontSize * 0.35);
+      const awayScoreTextY = Math.round(awayScoreBoxY + scoreBoxH / 2 + scoreFontSize * 0.35);
+
+      const scoresSvg = hasScore
+        ? `
+          <!-- Home & Away Final Scores -->
+          <rect x="${scoreBoxX}" y="${homeScoreBoxY}" width="${scoreBoxW}" height="${scoreBoxH}" rx="12" fill="#0f172a"/>
+          <text x="${scoreBoxX + scoreBoxW / 2}" y="${homeScoreTextY}" fill="#ffffff" font-size="${scoreFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">${game.homeScore}</text>
+
+          <rect x="${scoreBoxX}" y="${awayScoreBoxY}" width="${scoreBoxW}" height="${scoreBoxH}" rx="12" fill="#0f172a"/>
+          <text x="${scoreBoxX + scoreBoxW / 2}" y="${awayScoreTextY}" fill="#ffffff" font-size="${scoreFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">${game.awayScore}</text>
+        `
+        : '';
+
       return `
         <!-- Game Row ${i + 1} -->
         <g>
@@ -979,6 +1011,8 @@ export class OverlayGenerator {
           <text x="${nameX}" y="${awayTextBaselineY}" fill="#0f172a" font-size="${nameFontSize}" font-weight="800" font-family="Arial, sans-serif" text-anchor="start">
             ${away}
           </text>
+
+          ${scoresSvg}
 
           <!-- Outcome / Prediction Section on Right -->
           <g transform="translate(${tableWidth - (badgeWidth + 18)}, ${rowY + Math.round((rowHeight - badgeHeight) / 2)})">
