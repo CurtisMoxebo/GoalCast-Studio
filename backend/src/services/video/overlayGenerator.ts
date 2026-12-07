@@ -967,23 +967,15 @@ export class OverlayGenerator {
         ? `<line x1="20" y1="${rowY + rowHeight}" x2="${tableWidth - 20}" y2="${rowY + rowHeight}" stroke="#cbd5e1" stroke-width="2"/>`
         : '';
 
-      const scoreBoxW = 58;
-      const scoreBoxH = Math.min(54, Math.round(rowHalf - 16));
-      const scoreBoxX = tableWidth - badgeWidth - scoreBoxW - 34;
-      const homeScoreBoxY = Math.round(rowY + (rowHalf - scoreBoxH) / 2);
-      const awayScoreBoxY = Math.round(rowY + rowHalf + (rowHalf - scoreBoxH) / 2);
-      const scoreFontSize = Math.min(34, nameFontSize + 4);
-      const homeScoreTextY = Math.round(homeScoreBoxY + scoreBoxH / 2 + scoreFontSize * 0.35);
-      const awayScoreTextY = Math.round(awayScoreBoxY + scoreBoxH / 2 + scoreFontSize * 0.35);
+      const scoreX = tableWidth - badgeWidth - 68;
+      const scoreFontSize = Math.min(36, nameFontSize + 6);
+      const scoreBaselineY = Math.round(rowY + rowHeight / 2 + scoreFontSize * 0.35);
+      const teamDividerEndX = hasScore ? scoreX - 52 : tableWidth - (badgeWidth + 28);
 
       const scoresSvg = hasScore
         ? `
-          <!-- Home & Away Final Scores -->
-          <rect x="${scoreBoxX}" y="${homeScoreBoxY}" width="${scoreBoxW}" height="${scoreBoxH}" rx="12" fill="#0f172a"/>
-          <text x="${scoreBoxX + scoreBoxW / 2}" y="${homeScoreTextY}" fill="#ffffff" font-size="${scoreFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">${game.homeScore}</text>
-
-          <rect x="${scoreBoxX}" y="${awayScoreBoxY}" width="${scoreBoxW}" height="${scoreBoxH}" rx="12" fill="#0f172a"/>
-          <text x="${scoreBoxX + scoreBoxW / 2}" y="${awayScoreTextY}" fill="#ffffff" font-size="${scoreFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">${game.awayScore}</text>
+          <!-- Vertically Centered Final Score (plain bold black text, e.g. 2-3) -->
+          <text x="${scoreX}" y="${scoreBaselineY}" fill="#000000" font-size="${scoreFontSize}" font-weight="900" font-family="Arial, sans-serif" text-anchor="middle">${game.homeScore}-${game.awayScore}</text>
         `
         : '';
 
@@ -1004,7 +996,7 @@ export class OverlayGenerator {
           </text>
 
           <!-- Divider between Home & Away inside row -->
-          <line x1="${logoX}" y1="${rowY + Math.round(rowHalf)}" x2="${tableWidth - (badgeWidth + 28)}" y2="${rowY + Math.round(rowHalf)}" stroke="#f1f5f9" stroke-width="1.5"/>
+          <line x1="${logoX}" y1="${rowY + Math.round(rowHalf)}" x2="${teamDividerEndX}" y2="${rowY + Math.round(rowHalf)}" stroke="#f1f5f9" stroke-width="1.5"/>
 
           <!-- AWAY TEAM -->
           <image href="${awayLogos[i]}" x="${logoX}" y="${awayLogoY}" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"/>
