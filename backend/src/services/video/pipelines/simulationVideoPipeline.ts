@@ -538,7 +538,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     if (frame.clockPhase === 'HALFTIME' || frame.clockPhase === 'LATE') clockColor = '#f97316';
     else if (frame.clockPhase === 'STOPPAGE' || frame.clockPhase === 'FULLTIME') clockColor = '#ef4444';
     ctx.fillStyle = clockColor;
-    ctx.font = '900 44px Arial, sans-serif';
+    ctx.font = '900 34px Arial, sans-serif';
     ctx.fillText(frame.clockLabel, width / 2, hudY + 4);
     ctx.restore();
 
