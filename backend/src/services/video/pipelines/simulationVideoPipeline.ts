@@ -712,7 +712,10 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     drawBall(frame.homeBall, params.homeImg, params.homeTeam, '#38bdf8', '#0284c7');
     drawBall(frame.awayBall, params.awayImg, params.awayTeam, '#facc15', '#dc2626');
 
-    // 8. Goal Celebration Banner OR Full-Time Winner Banner
+    // 8. Goal Celebration Banner, Half-Time Banner, OR Full-Time Winner Banner
+    // Positioned halfway between the teams section (hudY + 68) and the top of the arena ring
+    const bannerMidY = Math.round((hudY + 68 + (arenaCenter.y - arenaRadius)) / 2);
+
     if (frame.goalCelebration) {
       const progress = 1 - frame.goalCelebration.remainingSec / frame.goalCelebration.maxSec;
       const alpha = progress < 0.15 ? progress / 0.15 : Math.min(1, frame.goalCelebration.remainingSec / 0.35);
@@ -725,15 +728,15 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.shadowColor = '#facc15';
       ctx.shadowBlur = 24;
       ctx.fillStyle = '#fef08a';
-      ctx.font = '900 72px Arial, sans-serif';
-      ctx.fillText('GOAL!', width / 2, arenaCenter.y + arenaRadius + 84);
+      ctx.font = '900 60px Arial, sans-serif';
+      ctx.fillText('GOAL!', width / 2, bannerMidY - 18);
       ctx.shadowBlur = 10;
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 28px Arial, sans-serif';
+      ctx.font = '800 26px Arial, sans-serif';
       ctx.fillText(
         `${scorer.toUpperCase()}  •  ${frame.goalCelebration.minute}'`,
         width / 2,
-        arenaCenter.y + arenaRadius + 138
+        bannerMidY + 28
       );
       ctx.restore();
     } else if (frame.clockPhase === 'HALFTIME') {
@@ -743,8 +746,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.shadowColor = '#f97316';
       ctx.shadowBlur = 18;
       ctx.fillStyle = '#fed7aa';
-      ctx.font = '900 48px Arial, sans-serif';
-      ctx.fillText('HALF TIME', width / 2, arenaCenter.y + arenaRadius + 96);
+      ctx.font = '900 46px Arial, sans-serif';
+      ctx.fillText('HALF TIME', width / 2, bannerMidY);
       ctx.restore();
     } else if (frame.clockPhase === 'FULLTIME') {
       const winnerText =
@@ -759,8 +762,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.shadowColor = '#38bdf8';
       ctx.shadowBlur = 20;
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 44px Arial, sans-serif';
-      ctx.fillText(winnerText, width / 2, arenaCenter.y + arenaRadius + 96);
+      ctx.font = '900 42px Arial, sans-serif';
+      ctx.fillText(winnerText, width / 2, bannerMidY);
       ctx.restore();
     }
 
