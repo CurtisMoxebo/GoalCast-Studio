@@ -7,7 +7,7 @@ import { EvaluatedStatus } from '../../predictions/scoreEvaluator';
  * To add a new video type, extend this union (or register a custom string key),
  * implement IVideoPipeline<TInput>, and register it in videoPipelineRegistry.
  */
-export type VideoType = 'PREDICTION' | 'RECAP' | 'CORRECT_SCORE';
+export type VideoType = 'PREDICTION' | 'RECAP' | 'CORRECT_SCORE' | 'SIMULATION';
 
 export class VideoValidationError extends Error {
   public readonly statusCode: number;
@@ -62,10 +62,22 @@ export interface CorrectScoreVideoRenderInput extends BaseVideoRenderInput {
   games: CorrectScoreGameItem[];
 }
 
+export interface SimulationVideoRenderInput extends BaseVideoRenderInput {
+  type: 'SIMULATION';
+  homeTeam: string;
+  awayTeam: string;
+  homeTeamLogo?: string;
+  awayTeamLogo?: string;
+  competition: string;
+  durationSeconds?: number;
+  seed?: number;
+}
+
 export type VideoRenderRequest =
   | PredictionVideoRenderInput
   | RecapVideoRenderInput
-  | CorrectScoreVideoRenderInput;
+  | CorrectScoreVideoRenderInput
+  | SimulationVideoRenderInput;
 
 /**
  * Contract that every video type pipeline must implement.
