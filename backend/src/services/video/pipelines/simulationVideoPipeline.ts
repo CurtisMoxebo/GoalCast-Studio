@@ -332,10 +332,118 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     // 1. Background
     ctx.drawImage(bgCanvas, 0, 0);
 
-    // 2. Top Scoreboard HUD (Team Crests, Scores, Match Clock)
+    // 2. Top Scoreboard HUD (Team Crests, Scores, Match Clock, and Full-Time Winner Effect)
     const hudY = 122;
-    this.drawCrestOrInitials(ctx, params.homeImg, params.homeTeam, 135, hudY, 136, '#0284c7');
-    this.drawCrestOrInitials(ctx, params.awayImg, params.awayTeam, width - 135, hudY, 136, '#dc2626');
+    const isFullTime = frame.clockPhase === 'FULLTIME';
+    const winnerTeam: 'home' | 'away' | null =
+      isFullTime && frame.homeScore !== frame.awayScore
+        ? frame.homeScore > frame.awayScore
+          ? 'home'
+          : 'away'
+        : null;
+
+    const drawWinnerHalo = (cx: number, cy: number) => {
+      const pulse = 0.5 + 0.5 * Math.sin(frame.timeSec * 8);
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Radial golden glow behind winning crest
+      const aura = ctx.createRadialGradient(0, 0, 26, 0, 0, 108 + pulse * 14);
+      aura.addColorStop(0, 'rgba(250, 204, 21, 0.72)');
+      aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.32)');
+      aura.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, 108 + pulse * 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating golden light rays
+      ctx.save();
+      ctx.rotate(frame.timeSec * 1.4);
+      const rayCount = 12;
+      for (let r = 0; r < rayCount; r++) {
+        ctx.rotate((Math.PI * 2) / rayCount);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-9, -102 - pulse * 10);
+        ctx.lineTo(9, -102 - pulse * 10);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.24)';
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Pulsing glowing gold border ring around winning crest
+      ctx.beginPath();
+      ctx.arc(0, 0, 78 + pulse * 4, 0, Math.PI * 2);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 5;
+      ctx.shadowColor = '#facc15';
+      ctx.shadowBlur = 22;
+      ctx.stroke();
+
+      // Outer dashed spinning golden ring
+      ctx.save();
+      ctx.rotate(-frame.timeSec * 2.2);
+      ctx.setLineDash([14, 12]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 90 + pulse * 4, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#fde047';
+      ctx.shadowBlur = 12;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Golden crown/winner pill right below the crest
+      ctx.shadowColor = '#000000';
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.roundRect(-50, 72, 100, 26, 13);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 16px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('WINNER', 0, 86);
+
+      ctx.restore();
+    };
+
+    if (winnerTeam === 'home') {
+      drawWinnerHalo(135, hudY);
+    } else if (winnerTeam === 'away') {
+      drawWinnerHalo(width - 135, hudY);
+    }
+
+    ctx.save();
+    if (winnerTeam === 'away') ctx.globalAlpha = 0.5;
+    this.drawCrestOrInitials(
+      ctx,
+      params.homeImg,
+      params.homeTeam,
+      135,
+      hudY,
+      winnerTeam === 'home' ? 148 : 136,
+      '#0284c7'
+    );
+    ctx.restore();
+
+    ctx.save();
+    if (winnerTeam === 'home') ctx.globalAlpha = 0.5;
+    this.drawCrestOrInitials(
+      ctx,
+      params.awayImg,
+      params.awayTeam,
+      width - 135,
+      hudY,
+      winnerTeam === 'away' ? 148 : 136,
+      '#dc2626'
+    );
+    ctx.restore();
 
     // Scores
     ctx.save();
