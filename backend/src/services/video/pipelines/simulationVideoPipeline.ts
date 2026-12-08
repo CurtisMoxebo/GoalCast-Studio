@@ -812,8 +812,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.fillText(winnerText, width / 2, bannerMidY);
 
       // Prominent centered white card with bold black text in the middle of the screen
-      const cardW = 640;
-      const cardH = 180;
+      const cardW = 684;
+      const cardH = 228;
       const cardX = (width - cardW) / 2;
       const cardY = arenaCenter.y - cardH / 2;
 
@@ -821,7 +821,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.shadowBlur = 24;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, cardH, 28);
+      ctx.roundRect(cardX, cardY, cardW, cardH, 32);
       ctx.fill();
 
       ctx.shadowBlur = 0;
