@@ -214,6 +214,7 @@ export class MobileApiService {
     homeTeamLogo?: string;
     awayTeamLogo?: string;
     competition: string;
+    competitionLogo?: string;
     targetDate?: string;
     kickoffTime?: string;
     durationSeconds?: number;

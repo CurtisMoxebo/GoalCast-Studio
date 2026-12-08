@@ -333,6 +333,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       gameDateLabel: string;
       homeImg: CanvasImage | null;
       awayImg: CanvasImage | null;
+      compImg: CanvasImage | null;
     }
   ) {
     const { width, height, arenaCenter, arenaRadius } = params;
@@ -764,24 +765,45 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.restore();
     }
 
-    // 9. Bottom Competition Label & Game Date (e.g. "Wednesday 26th Oct")
+    // 9. Bottom Competition Logo + Smaller Blue Competition Name & Game Date
     ctx.save();
     const compText = (params.competition || 'FOOTBALL').toUpperCase();
-    const compFontSize = compText.length > 18 ? 42 : compText.length > 12 ? 52 : 64;
+    const compFontSize = compText.length > 20 ? 32 : compText.length > 14 ? 38 : 44;
     ctx.font = `900 ${compFontSize}px Arial, sans-serif`;
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fb4d3d';
-    ctx.shadowColor = 'rgba(251, 77, 61, 0.45)';
-    ctx.shadowBlur = 14;
-    ctx.fillText(compText, width / 2, height - 134);
+    const textWidth = ctx.measureText(compText).width;
+    const compY = height - 128;
+
+    if (params.compImg) {
+      const logoSize = 48;
+      const gap = 14;
+      const totalRowW = logoSize + gap + textWidth;
+      const startX = (width - totalRowW) / 2;
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      ctx.shadowBlur = 10;
+      ctx.drawImage(params.compImg, startX, compY - logoSize / 2, logoSize, logoSize);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#38bdf8';
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.5)';
+      ctx.shadowBlur = 12;
+      ctx.fillText(compText, startX + logoSize + gap, compY + 2);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#38bdf8';
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.5)';
+      ctx.shadowBlur = 12;
+      ctx.fillText(compText, width / 2, compY);
+    }
 
     if (params.gameDateLabel) {
+      ctx.textAlign = 'center';
       ctx.font = '800 30px Arial, sans-serif';
       ctx.fillStyle = '#e2e8f0';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
       ctx.shadowBlur = 10;
-      ctx.fillText(params.gameDateLabel, width / 2, height - 76);
+      ctx.fillText(params.gameDateLabel, width / 2, height - 74);
     }
     ctx.restore();
 
@@ -816,11 +838,14 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       seed: input.seed
     });
 
-    // 2. Load Team Crests & Synthesize Audio Track
+    // 2. Load Team & Competition Crests + Synthesize Audio Track
     notify(20, 'Loading team crests & synthesizing match sound effects');
-    const [homeImg, awayImg] = await Promise.all([
+    const [homeImg, awayImg, compImg] = await Promise.all([
       this.loadTeamCrestImage(input.homeTeam, input.homeTeamLogo),
-      this.loadTeamCrestImage(input.awayTeam, input.awayTeamLogo)
+      this.loadTeamCrestImage(input.awayTeam, input.awayTeamLogo),
+      input.competitionLogo
+        ? loadImage(input.competitionLogo).catch(() => null)
+        : Promise.resolve(null)
     ]);
 
     const audioWavPath = path.join(workDir, 'sim_audio.wav');
@@ -897,7 +922,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
               competition: input.competition,
               gameDateLabel,
               homeImg,
-              awayImg
+              awayImg,
+              compImg
             });
 
             const rawRgba = frameCanvas.data();

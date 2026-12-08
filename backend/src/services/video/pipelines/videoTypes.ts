@@ -69,6 +69,7 @@ export interface SimulationVideoRenderInput extends BaseVideoRenderInput {
   homeTeamLogo?: string;
   awayTeamLogo?: string;
   competition: string;
+  competitionLogo?: string;
   durationSeconds?: number;
   seed?: number;
 }

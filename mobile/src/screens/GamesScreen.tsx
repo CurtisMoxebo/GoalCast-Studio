@@ -635,6 +635,7 @@ export const GamesScreen: React.FC = () => {
         homeTeamLogo: game.homeTeamLogo,
         awayTeamLogo: game.awayTeamLogo,
         competition: game.competition || 'Football',
+        competitionLogo: game.competitionLogo,
         targetDate: extractDateOnly(game.kickoffTime) || selectedDate,
         kickoffTime: game.kickoffTime,
         durationSeconds: 60

@@ -559,6 +559,7 @@ router.post('/simulate', async (req: Request, res: Response): Promise<void> => {
       homeTeamLogo,
       awayTeamLogo,
       competition = 'Football',
+      competitionLogo,
       targetDate,
       kickoffTime,
       durationSeconds,
@@ -590,6 +591,7 @@ router.post('/simulate', async (req: Request, res: Response): Promise<void> => {
       homeTeamLogo: typeof homeTeamLogo === 'string' ? homeTeamLogo : undefined,
       awayTeamLogo: typeof awayTeamLogo === 'string' ? awayTeamLogo : undefined,
       competition: typeof competition === 'string' && competition.trim() ? competition.trim() : 'Football',
+      competitionLogo: typeof competitionLogo === 'string' ? competitionLogo : undefined,
       durationSeconds: safeDuration,
       thumbnailTimestamp:
         thumbnailTimestamp !== undefined ? parseFloat(thumbnailTimestamp) : undefined,
