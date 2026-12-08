@@ -462,7 +462,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     else if (frame.clockPhase === 'STOPPAGE' || frame.clockPhase === 'FULLTIME') clockColor = '#ef4444';
     ctx.fillStyle = clockColor;
     ctx.font = '900 44px Arial, sans-serif';
-    ctx.fillText(frame.clockLabel, width / 2, hudY + 26);
+    ctx.fillText(frame.clockLabel, width / 2, hudY + 58);
     ctx.restore();
 
     // 2b. Green Football Pitch Interior inside the Arena Ring (with white halfway line & center circle)
