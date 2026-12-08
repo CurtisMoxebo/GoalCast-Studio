@@ -108,7 +108,7 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       : Math.floor(Date.now() ^ (Math.random() * 0xffffffff));
   const rand = createMulberry32(seed);
 
-  const arenaCenter: Vec2 = { x: width / 2, y: Math.round(height * 0.515) };
+  const arenaCenter: Vec2 = { x: width / 2, y: Math.round(height * 0.54) };
   const arenaRadius = Math.round(width * 0.398); // ~287px on 720w (wider ring)
   const ballRadius = Math.round(width * 0.050); // ~36px on 720w
   const goalHalfAngle = 0.205; // tighter goal post opening (~118px wide for 72px ball)
