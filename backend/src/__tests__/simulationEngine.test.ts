@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runMatchPhysicsSimulation } from '../services/video/simulation/matchPhysicsEngine';
+
+test('MatchPhysicsEngine: simulates deterministic 2D match with balls inside arena and valid clock progression', () => {
+  const sim = runMatchPhysicsSimulation({
+    width: 720,
+    height: 1280,
+    fps: 30,
+    durationSeconds: 30,
+    seed: 123456
+  });
+
+  assert.equal(sim.frames.length, 900);
+  assert.equal(sim.frames[0].clockLabel, 'GO!');
+  assert.equal(sim.frames[sim.frames.length - 1].clockLabel, 'FT');
+
+  // Kickoff and fulltime audio events exist
+  assert.ok(sim.audioEvents.some((e) => e.type === 'kickoff'));
+  assert.ok(sim.audioEvents.some((e) => e.type === 'fulltime'));
+  assert.ok(sim.audioEvents.some((e) => e.type === 'bounce'));
+
+  // Every ball stays inside the arena (or just entering the goal net mouth on a goal frame)
+  const maxAllowed = sim.arenaRadius;
+  for (const frame of sim.frames) {
+    const dh = Math.hypot(
+      frame.homeBall.x - sim.arenaCenter.x,
+      frame.homeBall.y - sim.arenaCenter.y
+    );
+    const da = Math.hypot(
+      frame.awayBall.x - sim.arenaCenter.x,
+      frame.awayBall.y - sim.arenaCenter.y
+    );
+    assert.ok(dh <= maxAllowed, `Home ball escaped arena on frame ${frame.frameIndex}: ${dh}`);
+    assert.ok(da <= maxAllowed, `Away ball escaped arena on frame ${frame.frameIndex}: ${da}`);
+  }
+
+  // Final scores match recorded goal events
+  const homeGoals = sim.goalMinutes.filter((g) => g.team === 'home').length;
+  const awayGoals = sim.goalMinutes.filter((g) => g.team === 'away').length;
+  assert.equal(sim.homeScore, homeGoals);
+  assert.equal(sim.awayScore, awayGoals);
+});
+
+test('MatchPhysicsEngine: same seed reproduces identical outcome, different seeds vary', () => {
+  const a = runMatchPhysicsSimulation({ durationSeconds: 20, seed: 42 });
+  const b = runMatchPhysicsSimulation({ durationSeconds: 20, seed: 42 });
+  const c = runMatchPhysicsSimulation({ durationSeconds: 20, seed: 99999 });
+
+  assert.equal(a.homeScore, b.homeScore);
+  assert.equal(a.awayScore, b.awayScore);
+  assert.equal(a.frames[300].homeBall.x, b.frames[300].homeBall.x);
+  assert.notEqual(a.frames[300].homeBall.x, c.frames[300].homeBall.x);
+});
