@@ -567,10 +567,10 @@ router.post('/simulate', async (req: Request, res: Response): Promise<void> => {
 
     const jobId = `sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const parsedDuration =
-      durationSeconds !== undefined ? Number(durationSeconds) : 45;
+      durationSeconds !== undefined ? Number(durationSeconds) : 60;
     const safeDuration = Number.isFinite(parsedDuration)
       ? Math.max(15, Math.min(90, Math.round(parsedDuration)))
-      : 45;
+      : 60;
 
     const renderRequest = {
       type: 'SIMULATION' as const,

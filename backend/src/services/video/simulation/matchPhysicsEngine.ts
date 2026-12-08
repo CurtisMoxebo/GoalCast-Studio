@@ -105,7 +105,7 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
   const width = options.width ?? 720;
   const height = options.height ?? 1280;
   const fps = options.fps ?? 30;
-  const durationSeconds = Math.max(15, Math.min(90, options.durationSeconds ?? 45));
+  const durationSeconds = Math.max(15, Math.min(90, options.durationSeconds ?? 60));
   const seed =
     options.seed !== undefined
       ? options.seed

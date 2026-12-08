@@ -537,7 +537,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     const width = 720;
     const height = 1280;
     const fps = 30;
-    const durationSeconds = input.durationSeconds ?? 45;
+    const durationSeconds = input.durationSeconds ?? 60;
 
     // 1. Run 2D Physics Simulation
     notify(12, `Simulating ${input.homeTeam} vs ${input.awayTeam}`);
