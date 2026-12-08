@@ -316,6 +316,72 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     ctx.fillText(frame.clockLabel, width / 2, hudY + 26);
     ctx.restore();
 
+    // 2b. Green Football Pitch Interior inside the Arena Ring (with white halfway line & center circle)
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius - 3, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Rich stadium turf green base gradient
+    const pitchGrad = ctx.createRadialGradient(
+      arenaCenter.x,
+      arenaCenter.y,
+      20,
+      arenaCenter.x,
+      arenaCenter.y,
+      arenaRadius
+    );
+    pitchGrad.addColorStop(0, '#16a34a');
+    pitchGrad.addColorStop(0.65, '#15803d');
+    pitchGrad.addColorStop(1, '#14532d');
+    ctx.fillStyle = pitchGrad;
+    ctx.fillRect(
+      arenaCenter.x - arenaRadius,
+      arenaCenter.y - arenaRadius,
+      arenaRadius * 2,
+      arenaRadius * 2
+    );
+
+    // Subtle mowed stadium turf stripes
+    const stripeCount = 9;
+    const stripeW = (arenaRadius * 2) / stripeCount;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    for (let s = 0; s < stripeCount; s += 2) {
+      ctx.fillRect(
+        arenaCenter.x - arenaRadius + s * stripeW,
+        arenaCenter.y - arenaRadius,
+        stripeW,
+        arenaRadius * 2
+      );
+    }
+
+    // White pitch markings: halfway line perpendicular to goal-post axis + center circle + kickoff spot
+    ctx.save();
+    ctx.translate(arenaCenter.x, arenaCenter.y);
+    ctx.rotate(frame.goalAngle + Math.PI / 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 4;
+
+    // White halfway line across the middle
+    ctx.beginPath();
+    ctx.moveTo(-arenaRadius, 0);
+    ctx.lineTo(arenaRadius, 0);
+    ctx.stroke();
+
+    // White center circle
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.round(arenaRadius * 0.27), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // White center spot
+    ctx.beginPath();
+    ctx.arc(0, 0, 7, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+
     // 3. Glowing Neon Circular Arena Ring (with gap at rotating goal opening)
     const gapStart = frame.goalAngle - frame.goalHalfAngle;
     const gapEnd = frame.goalAngle + frame.goalHalfAngle;
