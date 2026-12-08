@@ -769,7 +769,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.shadowBlur = 18;
       ctx.fillStyle = '#fed7aa';
       ctx.font = '900 46px Arial, sans-serif';
-      ctx.fillText('HALF TIME', width / 2, bannerMidY);
+      ctx.fillText('2ND HALF', width / 2, bannerMidY);
       ctx.restore();
     } else if (frame.clockPhase === 'FULLTIME') {
       const winnerText =
