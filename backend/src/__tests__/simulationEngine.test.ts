@@ -11,8 +11,12 @@ test('MatchPhysicsEngine: simulates deterministic 2D match with balls inside are
     seed: 123456
   });
 
-  assert.equal(sim.frames.length, 900);
+  // 0.75s kickoff whistle hold + 30s active play + 3.0s full-time outro = 33.75s (1013 frames)
+  assert.equal(sim.frames.length, Math.round(33.75 * 30));
   assert.equal(sim.frames[0].clockLabel, 'GO!');
+  // Balls remain stationary while the kickoff whistle is blowing (0.0s..0.5s)
+  assert.equal(sim.frames[15].homeBall.x, sim.frames[0].homeBall.x);
+  assert.equal(sim.frames[15].homeBall.y, sim.frames[0].homeBall.y);
   assert.equal(sim.frames[sim.frames.length - 1].clockLabel, 'FT');
 
   // Kickoff and fulltime audio events exist

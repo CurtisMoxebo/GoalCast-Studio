@@ -99,7 +99,7 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
   const width = options.width ?? 720;
   const height = options.height ?? 1280;
   const fps = options.fps ?? 30;
-  const durationSeconds = Math.max(15, Math.min(90, options.durationSeconds ?? 60));
+  const playDurationSeconds = Math.max(15, Math.min(90, options.durationSeconds ?? 60));
   const seed =
     options.seed !== undefined
       ? options.seed
@@ -118,11 +118,18 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
   const maxSpeed = 880;
   const trailLength = 18;
 
+  // Timeline:
+  // 0.00s..0.75s: Kickoff whistle blows (0.12s..0.50s), balls held still, clock shows "GO!"
+  // 0.75s..(0.75 + playDurationSeconds): Balls released & timer runs 1'->90' for a full minute
+  // (0.75 + playDurationSeconds)..end: Full-time whistle, game stops, 3.0s FT outro
+  const kickoffReleaseSec = 0.75;
+  const fulltimeOutroSec = 3.0;
+  const fulltimeStartSec = kickoffReleaseSec + playDurationSeconds;
+  const durationSeconds = fulltimeStartSec + fulltimeOutroSec;
+  const playSpanSec = playDurationSeconds;
+
   const totalFrames = Math.round(durationSeconds * fps);
   const dt = 1 / fps;
-  const kickoffEndSec = 0.9;
-  const fulltimeStartSec = durationSeconds - 3.0;
-  const playSpanSec = Math.max(1, fulltimeStartSec - kickoffEndSec);
 
   let homeScore = 0;
   let awayScore = 0;
@@ -219,7 +226,7 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
     let clockPhase: SimulationFrameSnapshot['clockPhase'] = 'KICKOFF';
     let matchMinute = 0;
 
-    if (timeSec < kickoffEndSec) {
+    if (timeSec < kickoffReleaseSec) {
       clockLabel = 'GO!';
       clockPhase = 'KICKOFF';
       matchMinute = 0;
@@ -228,7 +235,7 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       clockPhase = 'FULLTIME';
       matchMinute = 90;
     } else {
-      const progress = Math.min(1, (timeSec - kickoffEndSec) / playSpanSec);
+      const progress = Math.min(1, (timeSec - kickoffReleaseSec) / playSpanSec);
       matchMinute = Math.max(1, Math.min(90, Math.ceil(progress * 90)));
       clockLabel = `${matchMinute}'`;
       if (matchMinute >= 85) {
@@ -269,13 +276,13 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       }
     }
 
-    // Rotate goal net smoothly (paused during goal celebration freeze)
-    if (timeSec >= kickoffEndSec * 0.4 && timeSec < fulltimeStartSec && goalPauseRemaining <= 0) {
+    // Rotate goal net smoothly only after whistle release & while not in goal celebration freeze
+    if (timeSec >= kickoffReleaseSec && timeSec < fulltimeStartSec && goalPauseRemaining <= 0) {
       goalAngle += goalAngularSpeed * dt;
     }
 
-    // Physics step during active play
-    const isPlaying = timeSec >= kickoffEndSec * 0.45 && timeSec < fulltimeStartSec;
+    // Physics step starts strictly after the kickoff whistle finishes blowing
+    const isPlaying = timeSec >= kickoffReleaseSec && timeSec < fulltimeStartSec;
 
     if (isPlaying) {
       if (goalPauseRemaining > 0) {
