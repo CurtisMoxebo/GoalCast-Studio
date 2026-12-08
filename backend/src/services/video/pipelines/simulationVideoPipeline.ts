@@ -209,6 +209,21 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
   }
 
   /**
+   * Resolves the bundled stadium crowd ambient audio across both tsx dev (src/) and compiled dist/.
+   */
+  private resolveStadiumCrowdAudioPath(): string | null {
+    const candidates = [
+      path.resolve(__dirname, '../../../../assets/simulation_stadium_crowd.mp3'),
+      path.resolve(process.cwd(), 'assets/simulation_stadium_crowd.mp3'),
+      path.resolve(process.cwd(), 'backend/assets/simulation_stadium_crowd.mp3')
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) return p;
+    }
+    return null;
+  }
+
+  /**
    * Pre-renders the stadium background image (cover-cropped to 720x1280 with a subtle dark scrim
    * so the scoreboard, neon ring, and league title pop cleanly), falling back to a spotlight gradient.
    */
@@ -608,87 +623,117 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
 
     ctx.restore();
 
-    // 3. Glowing Neon Circular Arena Ring (with gap at rotating goal opening)
-    const gapStart = frame.goalAngle - frame.goalHalfAngle;
-    const gapEnd = frame.goalAngle + frame.goalHalfAngle;
+    // 3. Glowing Neon Circular Arena Ring (2 arcs leaving opposite openings for Home & Away goal posts)
+    const hGapStart = frame.goalAngle - frame.goalHalfAngle;
+    const hGapEnd = frame.goalAngle + frame.goalHalfAngle;
+    const aGapStart = frame.awayGoalAngle - frame.goalHalfAngle;
+    const aGapEnd = frame.awayGoalAngle + frame.goalHalfAngle;
     const pulseBoost = frame.ringPulse * 12;
+
+    const strokeDualRingArcs = () => {
+      ctx.beginPath();
+      ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius, hGapEnd, aGapStart);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius, aGapEnd, hGapStart + Math.PI * 2);
+      ctx.stroke();
+    };
 
     ctx.save();
     // Outer neon bloom
-    ctx.beginPath();
-    ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius, gapEnd, gapStart + Math.PI * 2);
     ctx.strokeStyle = frame.goalCelebration
       ? 'rgba(250, 204, 21, 0.75)'
       : 'rgba(168, 85, 247, 0.55)';
     ctx.lineWidth = 18 + pulseBoost;
     ctx.shadowColor = frame.goalCelebration ? '#facc15' : '#a855f7';
     ctx.shadowBlur = 28 + pulseBoost;
-    ctx.stroke();
+    strokeDualRingArcs();
 
     // Inner vibrant neon purple/magenta core
-    ctx.beginPath();
-    ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius, gapEnd, gapStart + Math.PI * 2);
     ctx.strokeStyle = frame.goalCelebration ? '#fef08a' : '#d8b4fe';
     ctx.lineWidth = 7;
     ctx.shadowBlur = 12;
-    ctx.stroke();
+    strokeDualRingArcs();
 
-    // Subtle glowing arc segments along ring (matching neon simulator aesthetic)
+    // Subtle glowing arc segments along ring
     ctx.setLineDash([28, 22]);
-    ctx.beginPath();
-    ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius, gapEnd, gapStart + Math.PI * 2);
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2.5;
     ctx.shadowBlur = 0;
-    ctx.stroke();
+    strokeDualRingArcs();
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 4. Rotating Goal Net positioned on the ring circumference at frame.goalAngle
-    ctx.save();
-    ctx.translate(arenaCenter.x, arenaCenter.y);
-    ctx.rotate(frame.goalAngle);
+    // 4. Two Opposite Rotating Goal Nets (Home Team Goal at goalAngle, Away Team Goal at awayGoalAngle)
+    const drawTeamGoalNet = (
+      angle: number,
+      teamColor: string,
+      teamImg: CanvasImage | null,
+      teamName: string
+    ) => {
+      ctx.save();
+      ctx.translate(arenaCenter.x, arenaCenter.y);
+      ctx.rotate(angle);
 
-    const netWidth = Math.round(arenaRadius * frame.goalHalfAngle * 2.05);
-    const netDepth = params.goalNetDepth;
-    const netX = arenaRadius - 4;
-    const netY = -netWidth / 2;
+      const netWidth = Math.round(arenaRadius * frame.goalHalfAngle * 2.05);
+      const netDepth = params.goalNetDepth;
+      const netX = arenaRadius - 4;
+      const netY = -netWidth / 2;
 
-    // Net interior semi-transparent dark backdrop
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-    ctx.fillRect(netX, netY, netDepth, netWidth);
+      // Net interior tinted with the defending team's club color
+      const rgb = this.hexToRgbTriplet(teamColor, '56, 189, 248');
+      ctx.fillStyle = `rgba(${rgb}, 0.28)`;
+      ctx.fillRect(netX, netY, netDepth, netWidth);
 
-    // Cross-hatched mesh lines
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
-    ctx.lineWidth = 1.5;
-    for (let x = netX + 9; x < netX + netDepth; x += 9) {
+      // Cross-hatched mesh lines
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+      ctx.lineWidth = 1.5;
+      for (let x = netX + 9; x < netX + netDepth; x += 9) {
+        ctx.beginPath();
+        ctx.moveTo(x, netY);
+        ctx.lineTo(x, netY + netWidth);
+        ctx.stroke();
+      }
+      for (let y = netY + 9; y < netY + netWidth; y += 9) {
+        ctx.beginPath();
+        ctx.moveTo(netX, y);
+        ctx.lineTo(netX + netDepth, y);
+        ctx.stroke();
+      }
+
+      // Defending team's crest centered cleanly inside the goal net (rotated upright)
+      ctx.save();
+      ctx.translate(netX + netDepth * 0.52, 0);
+      ctx.rotate(-angle);
+      ctx.globalAlpha = 0.9;
+      this.drawCrestOrInitials(ctx, teamImg, teamName, 0, 0, 48, teamColor);
+      ctx.restore();
+
+      // Team-colored glowing goalposts (U-shape open toward arena center)
+      ctx.strokeStyle = teamColor;
+      ctx.lineWidth = 8;
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = teamColor;
+      ctx.shadowBlur = 16;
       ctx.beginPath();
-      ctx.moveTo(x, netY);
-      ctx.lineTo(x, netY + netWidth);
+      ctx.moveTo(netX, netY);
+      ctx.lineTo(netX + netDepth, netY);
+      ctx.lineTo(netX + netDepth, netY + netWidth);
+      ctx.lineTo(netX, netY + netWidth);
       ctx.stroke();
-    }
-    for (let y = netY + 9; y < netY + netWidth; y += 9) {
-      ctx.beginPath();
-      ctx.moveTo(netX, y);
-      ctx.lineTo(netX + netDepth, y);
+
+      // Crisp white inner highlight on posts
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.shadowBlur = 0;
       ctx.stroke();
-    }
+      ctx.restore();
+    };
 
-    // White glowing goalposts (U-shape open toward arena center)
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 7;
-    ctx.lineJoin = 'round';
-    ctx.shadowColor = '#ffffff';
-    ctx.shadowBlur = 14;
-    ctx.beginPath();
-    ctx.moveTo(netX, netY);
-    ctx.lineTo(netX + netDepth, netY);
-    ctx.lineTo(netX + netDepth, netY + netWidth);
-    ctx.lineTo(netX, netY + netWidth);
-    ctx.stroke();
-    ctx.restore();
+    drawTeamGoalNet(frame.goalAngle, params.homeColor, params.homeImg, params.homeTeam);
+    drawTeamGoalNet(frame.awayGoalAngle, params.awayColor, params.awayImg, params.awayTeam);
 
-    // 5. Glowing Motion Trails for Both Balls
+    // 5. Glowing Motion Trail for the Single Football
     const drawTrail = (trail: { x: number; y: number }[], rgb: string) => {
       if (trail.length < 2) return;
       ctx.save();
@@ -705,8 +750,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.restore();
     };
 
-    drawTrail(frame.homeBall.trail, this.hexToRgbTriplet(params.homeColor, '56, 189, 248'));
-    drawTrail(frame.awayBall.trail, this.hexToRgbTriplet(params.awayColor, '250, 204, 21'));
+    drawTrail(frame.ball.trail, '255, 255, 255');
 
     // 6. Impact & Goal Spark Particles
     ctx.save();
@@ -721,42 +765,82 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // 7. Two Bouncing Circular Team Balls
-    const drawBall = (
-      ball: { x: number; y: number; radius: number },
-      img: CanvasImage | null,
-      teamName: string,
-      glowColor: string,
-      fallbackBg: string
-    ) => {
+    // 7. Single Spinning Classic Football
+    const drawSoccerBall = (ball: { x: number; y: number; radius: number; angle: number }) => {
       ctx.save();
-      // White glowing puck
-      ctx.shadowColor = glowColor;
-      ctx.shadowBlur = 20;
+      ctx.translate(ball.x, ball.y);
+
+      // Outer white glow
+      ctx.shadowColor = '#ffffff';
+      ctx.shadowBlur = 18;
       ctx.beginPath();
-      ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+      ctx.arc(0, 0, ball.radius, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
-
-      // Clip team crest neatly inside circular ball
       ctx.shadowBlur = 0;
+
+      // Subtle 3D spherical shading
       ctx.beginPath();
-      ctx.arc(ball.x, ball.y, ball.radius - 3, 0, Math.PI * 2);
+      ctx.arc(0, 0, ball.radius, 0, Math.PI * 2);
       ctx.clip();
-      this.drawCrestOrInitials(
-        ctx,
-        img,
-        teamName,
-        ball.x,
-        ball.y,
-        ball.radius * 1.65,
-        fallbackBg
+      const sphereGrad = ctx.createRadialGradient(
+        -ball.radius * 0.3,
+        -ball.radius * 0.3,
+        ball.radius * 0.1,
+        0,
+        0,
+        ball.radius
       );
+      sphereGrad.addColorStop(0, '#ffffff');
+      sphereGrad.addColorStop(0.75, '#e2e8f0');
+      sphereGrad.addColorStop(1, '#94a3b8');
+      ctx.fillStyle = sphereGrad;
+      ctx.fillRect(-ball.radius, -ball.radius, ball.radius * 2, ball.radius * 2);
+
+      // Rotating soccer ball pentagon pattern
+      ctx.rotate(ball.angle);
+      const drawPentagon = (px: number, py: number, r: number) => {
+        ctx.beginPath();
+        for (let k = 0; k < 5; k++) {
+          const a = (k * Math.PI * 2) / 5 - Math.PI / 2;
+          const vx = px + Math.cos(a) * r;
+          const vy = py + Math.sin(a) * r;
+          if (k === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#0f172a';
+        ctx.fill();
+      };
+
+      const centerR = ball.radius * 0.36;
+      drawPentagon(0, 0, centerR);
+
+      // 5 outer pentagons + seam lines
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      for (let k = 0; k < 5; k++) {
+        const a = (k * Math.PI * 2) / 5 - Math.PI / 2;
+        const ox = Math.cos(a) * ball.radius * 0.92;
+        const oy = Math.sin(a) * ball.radius * 0.92;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * centerR, Math.sin(a) * centerR);
+        ctx.lineTo(ox, oy);
+        ctx.stroke();
+        drawPentagon(ox, oy, ball.radius * 0.32);
+      }
+
+      // Crisp ball rim
+      ctx.beginPath();
+      ctx.arc(0, 0, ball.radius - 1, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
       ctx.restore();
     };
 
-    drawBall(frame.homeBall, params.homeImg, params.homeTeam, params.homeColor, params.homeColor);
-    drawBall(frame.awayBall, params.awayImg, params.awayTeam, params.awayColor, params.awayColor);
+    drawSoccerBall(frame.ball);
 
     // 8. Goal Celebration Banner, Half-Time Banner, OR Full-Time Winner Banner
     // Positioned halfway between the teams section (hudY + 68) and the top of the arena ring
@@ -840,10 +924,10 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     ctx.textBaseline = 'middle';
 
     if (params.compImg) {
-      const logoSize = 54;
+      const logoSize = 76;
       ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
       ctx.shadowBlur = 10;
-      ctx.drawImage(params.compImg, width / 2 - logoSize / 2, height - 208, logoSize, logoSize);
+      ctx.drawImage(params.compImg, width / 2 - logoSize / 2, height - 224, logoSize, logoSize);
     }
 
     ctx.font = `900 ${compFontSize}px Arial, sans-serif`;
@@ -915,11 +999,12 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     const outputVideoPath = path.join(workDir, `goalcast_sim_${input.jobId}.mp4`);
     const gameDateLabel = this.formatGameDateDisplay(input.targetDate);
     const bgCanvas = await this.createBackgroundCanvas(width, height);
+    const crowdAudioPath = this.resolveStadiumCrowdAudioPath();
     const frameCanvas = createCanvas(width, height);
     const ctx = frameCanvas.getContext('2d');
 
     await new Promise<void>((resolve, reject) => {
-      const ff = spawn(ffmpegBinaryPath, [
+      const ffArgs: string[] = [
         '-y',
         '-f',
         'rawvideo',
@@ -932,11 +1017,27 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
         '-i',
         'pipe:0',
         '-i',
-        audioWavPath,
-        '-map',
-        '0:v:0',
-        '-map',
-        '1:a:0',
+        audioWavPath
+      ];
+
+      if (crowdAudioPath) {
+        ffArgs.push(
+          '-stream_loop',
+          '-1',
+          '-i',
+          crowdAudioPath,
+          '-filter_complex',
+          '[1:a]volume=1.05,aformat=sample_rates=44100:channel_layouts=stereo[sfx];[2:a]volume=0.35,aformat=sample_rates=44100:channel_layouts=stereo[crowd];[sfx][crowd]amix=inputs=2:duration=first:dropout_transition=0,loudnorm=I=-16:TP=-1.5:LRA=11[aout]',
+          '-map',
+          '0:v:0',
+          '-map',
+          '[aout]'
+        );
+      } else {
+        ffArgs.push('-map', '0:v:0', '-map', '1:a:0');
+      }
+
+      ffArgs.push(
         '-c:v',
         'libx264',
         '-preset',
@@ -953,7 +1054,9 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
         '+faststart',
         '-shortest',
         outputVideoPath
-      ]);
+      );
+
+      const ff = spawn(ffmpegBinaryPath, ffArgs);
 
       let stderrTail = '';
       ff.stderr.on('data', (chunk: Buffer) => {

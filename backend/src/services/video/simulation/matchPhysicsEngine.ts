@@ -53,6 +53,10 @@ export interface SimulationFrameSnapshot {
   ringPulse: number;
   homeBall: { x: number; y: number; radius: number; trail: Vec2[] };
   awayBall: { x: number; y: number; radius: number; trail: Vec2[] };
+  /** Single football used in 2-goal mode (same position as homeBall) */
+  ball: { x: number; y: number; radius: number; trail: Vec2[]; angle: number };
+  /** Home team's goal sits at goalAngle; Away team's goal sits opposite at goalAngle + PI */
+  awayGoalAngle: number;
   particles: SparkParticle[];
   goalCelebration: GoalCelebrationState | null;
 }
@@ -149,41 +153,27 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
   let goalCelebration: GoalCelebrationState | null = null;
 
   let lastBounceAudioTime = -1;
-  let lastBallHitAudioTime = -1;
 
   const audioEvents: SimulationAudioEvent[] = [];
   const goalMinutes: { team: 'home' | 'away'; minute: number; timeSec: number }[] = [];
   const particles: SparkParticle[] = [];
 
-  const spawnBalls = (): { home: BallState; away: BallState } => {
-    const hSpeed = 360 + rand() * 220;
-    const aSpeed = 360 + rand() * 220;
-    const hAngle = (rand() * 0.9 - 0.45) * Math.PI;
-    const aAngle = Math.PI + (rand() * 0.9 - 0.45) * Math.PI;
-
+  const spawnSingleBall = (): BallState => {
+    const speed = 420 + rand() * 240;
+    const angle = (rand() * 2 - 1) * Math.PI;
     return {
-      home: {
-        team: 'home',
-        x: arenaCenter.x - ballRadius * 1.55,
-        y: arenaCenter.y - arenaRadius * 0.36,
-        vx: Math.cos(hAngle) * hSpeed,
-        vy: Math.sin(hAngle) * hSpeed - 80,
-        radius: ballRadius,
-        trail: []
-      },
-      away: {
-        team: 'away',
-        x: arenaCenter.x + ballRadius * 1.55,
-        y: arenaCenter.y - arenaRadius * 0.36,
-        vx: Math.cos(aAngle) * aSpeed,
-        vy: Math.sin(aAngle) * aSpeed - 80,
-        radius: ballRadius,
-        trail: []
-      }
+      team: 'home',
+      x: arenaCenter.x,
+      y: arenaCenter.y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 60,
+      radius: ballRadius,
+      trail: []
     };
   };
 
-  let { home: homeBall, away: awayBall } = spawnBalls();
+  let ball = spawnSingleBall();
+  let ballSpinAngle = 0;
 
   const clampSpeed = (ball: BallState) => {
     const speed = Math.hypot(ball.vx, ball.vy);
@@ -267,13 +257,11 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       }
     }
 
-    // Respawn balls cleanly at kickoff spots when the 2nd half restarts
+    // Respawn ball cleanly at kickoff spot when the 2nd half restarts
     if (timeSec >= secondHalfStartSec && !secondHalfRespawned) {
       secondHalfRespawned = true;
       goalPauseRemaining = 0;
-      const respawned = spawnBalls();
-      homeBall = respawned.home;
-      awayBall = respawned.away;
+      ball = spawnSingleBall();
     }
 
     // Decay ring pulse & celebration timer
@@ -322,9 +310,7 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       if (goalPauseRemaining > 0) {
         goalPauseRemaining -= dt;
         if (goalPauseRemaining <= 0) {
-          const respawned = spawnBalls();
-          homeBall = respawned.home;
-          awayBall = respawned.away;
+          ball = spawnSingleBall();
         }
       } else {
         // Sub-step physics twice per frame for crisp, tunnel-free collisions
@@ -333,130 +319,90 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
         let scoredThisFrame = false;
 
         for (let s = 0; s < subSteps && !scoredThisFrame; s++) {
-          const balls = [homeBall, awayBall];
+          // 1. Integrate gravity & position for the single football
+          ball.vy += gravity * subDt;
+          ball.x += ball.vx * subDt;
+          ball.y += ball.vy * subDt;
+          ballSpinAngle += (ball.vx * 0.012) * subDt;
 
-          // 1. Integrate gravity & position
-          for (const b of balls) {
-            b.vy += gravity * subDt;
-            b.x += b.vx * subDt;
-            b.y += b.vy * subDt;
-          }
+          // 2. Check BOTH opposite rotating goal posts:
+          //    - goalAngle          = Home Team's Goal  (entering scores for AWAY team!)
+          //    - goalAngle + Math.PI = Away Team's Goal (entering scores for HOME team!)
+          const rx = ball.x - arenaCenter.x;
+          const ry = ball.y - arenaCenter.y;
+          const distFromCenter = Math.hypot(rx, ry);
+          const maxDist = arenaRadius - ball.radius;
 
-          // 2. Ball-to-ball elastic collision
-          const dxB = awayBall.x - homeBall.x;
-          const dyB = awayBall.y - homeBall.y;
-          const distB = Math.hypot(dxB, dyB);
-          const minDist = homeBall.radius + awayBall.radius;
+          const goalsToCheck: { angle: number; defendingTeam: 'home' | 'away'; scoringTeam: 'home' | 'away' }[] = [
+            { angle: goalAngle, defendingTeam: 'home', scoringTeam: 'away' },
+            { angle: goalAngle + Math.PI, defendingTeam: 'away', scoringTeam: 'home' }
+          ];
 
-          if (distB > 0 && distB < minDist) {
-            const nx = dxB / distB;
-            const ny = dyB / distB;
-            const overlap = minDist - distB;
+          let insideAnyGoalMouth = false;
 
-            homeBall.x -= nx * (overlap / 2 + 0.5);
-            homeBall.y -= ny * (overlap / 2 + 0.5);
-            awayBall.x += nx * (overlap / 2 + 0.5);
-            awayBall.y += ny * (overlap / 2 + 0.5);
-
-            const rvx = awayBall.vx - homeBall.vx;
-            const rvy = awayBall.vy - homeBall.vy;
-            const velAlongNormal = rvx * nx + rvy * ny;
-
-            if (velAlongNormal < 0) {
-              const restitution = 1.04;
-              const impulse = -(1 + restitution) * velAlongNormal * 0.5;
-              homeBall.vx -= impulse * nx;
-              homeBall.vy -= impulse * ny;
-              awayBall.vx += impulse * nx;
-              awayBall.vy += impulse * ny;
-
-              clampSpeed(homeBall);
-              clampSpeed(awayBall);
-
-              const contactX = homeBall.x + nx * homeBall.radius;
-              const contactY = homeBall.y + ny * homeBall.radius;
-              spawnSparks(contactX, contactY, 10, ['#ffffff', '#38bdf8', '#facc15', '#c084fc']);
-
-              if (timeSec - lastBallHitAudioTime > 0.06) {
-                audioEvents.push({ timeSec, type: 'ballHit', intensity: Math.min(1, Math.abs(velAlongNormal) / 700) });
-                lastBallHitAudioTime = timeSec;
-              }
-            }
-          }
-
-          // 3. Arena ring wall collisions, goalpost bounces & full-ball-over-the-line goal detection
-          const cosG = Math.cos(goalAngle);
-          const sinG = Math.sin(goalAngle);
-
-          for (const b of balls) {
-            const rx = b.x - arenaCenter.x;
-            const ry = b.y - arenaCenter.y;
-            const distFromCenter = Math.hypot(rx, ry);
-            const maxDist = arenaRadius - b.radius;
-
-            // Transform ball position into rotating goal's local coordinates:
-            // lx > arenaRadius means past the goal line into the net; ly is lateral offset from goal center
+          for (const gSpec of goalsToCheck) {
+            const cosG = Math.cos(gSpec.angle);
+            const sinG = Math.sin(gSpec.angle);
             const lx = rx * cosG + ry * sinG;
             const ly = -rx * sinG + ry * cosG;
 
             const isAlignedWithGoalMouth =
-              lx > arenaRadius - b.radius * 1.15 &&
-              Math.abs(ly) <= goalHalfWidth - b.radius * 0.85;
+              lx > arenaRadius - ball.radius * 1.15 &&
+              Math.abs(ly) <= goalHalfWidth - ball.radius * 0.85;
 
             if (isAlignedWithGoalMouth) {
-              // Keep ball within the side nets as it travels into the goal
-              const maxSideLy = goalHalfWidth - b.radius;
-              if (Math.abs(ly) > maxSideLy && lx > arenaRadius - b.radius * 0.4) {
-                const clampedLy = Math.sign(ly) * maxSideLy;
-                const newRx = lx * cosG - clampedLy * sinG;
-                const newRy = lx * sinG + clampedLy * cosG;
-                b.x = arenaCenter.x + newRx;
-                b.y = arenaCenter.y + newRy;
+              insideAnyGoalMouth = true;
 
-                // Reflect lateral velocity off the side net
-                const vLx = b.vx * cosG + b.vy * sinG;
-                const vLy = -b.vx * sinG + b.vy * cosG;
+              // Keep ball within side nets
+              const maxSideLy = goalHalfWidth - ball.radius;
+              if (Math.abs(ly) > maxSideLy && lx > arenaRadius - ball.radius * 0.4) {
+                const clampedLy = Math.sign(ly) * maxSideLy;
+                ball.x = arenaCenter.x + (lx * cosG - clampedLy * sinG);
+                ball.y = arenaCenter.y + (lx * sinG + clampedLy * cosG);
+
+                const vLx = ball.vx * cosG + ball.vy * sinG;
+                const vLy = -ball.vx * sinG + ball.vy * cosG;
                 const nextVLy = -vLy * 0.5;
-                b.vx = vLx * cosG - nextVLy * sinG;
-                b.vy = vLx * sinG + nextVLy * cosG;
+                ball.vx = vLx * cosG - nextVLy * sinG;
+                ball.vy = vLx * sinG + nextVLy * cosG;
               }
 
-              // GOAL only when the ENTIRE ball has crossed completely inside the goal post!
-              // Goal line is at lx = arenaRadius; whole ball is inside when lx >= arenaRadius + b.radius
-              if (lx >= arenaRadius + b.radius * 0.98) {
-                // Clamp cleanly inside the back of the net
-                const finalLx = Math.min(lx, arenaRadius + goalNetDepth - b.radius);
+              // GOAL only when the ENTIRE ball crosses completely inside the defending team's goal!
+              if (lx >= arenaRadius + ball.radius * 0.98) {
+                const finalLx = Math.min(lx, arenaRadius + goalNetDepth - ball.radius);
                 const finalLy = Math.max(-maxSideLy, Math.min(maxSideLy, ly));
-                b.x = arenaCenter.x + (finalLx * cosG - finalLy * sinG);
-                b.y = arenaCenter.y + (finalLx * sinG + finalLy * cosG);
-                b.vx = 0;
-                b.vy = 0;
+                ball.x = arenaCenter.x + (finalLx * cosG - finalLy * sinG);
+                ball.y = arenaCenter.y + (finalLx * sinG + finalLy * cosG);
+                ball.vx = 0;
+                ball.vy = 0;
 
-                if (b.team === 'home') homeScore++;
+                // Goal is awarded to the OTHER team!
+                const scorer = gSpec.scoringTeam;
+                if (scorer === 'home') homeScore++;
                 else awayScore++;
 
-                const goalX = arenaCenter.x + Math.cos(goalAngle) * (arenaRadius + b.radius);
-                const goalY = arenaCenter.y + Math.sin(goalAngle) * (arenaRadius + b.radius);
+                const goalX = arenaCenter.x + cosG * (arenaRadius + ball.radius);
+                const goalY = arenaCenter.y + sinG * (arenaRadius + ball.radius);
                 const homeClr = options.homeTeamColor || '#38bdf8';
                 const awayClr = options.awayTeamColor || '#facc15';
                 const burstColors =
-                  b.team === 'home'
+                  scorer === 'home'
                     ? [homeClr, '#22c55e', '#facc15', '#ffffff']
                     : [awayClr, '#f43f5e', '#facc15', '#ffffff'];
 
-                spawnSparks(goalX, goalY, 44, burstColors, 1.55);
+                spawnSparks(goalX, goalY, 46, burstColors, 1.55);
                 ringPulse = 1.0;
                 goalPauseRemaining = 0.85;
                 goalCelebration = {
-                  team: b.team,
+                  team: scorer,
                   minute: Math.max(1, matchMinute),
                   remainingSec: 1.5,
                   maxSec: 1.5
                 };
 
-                audioEvents.push({ timeSec, type: 'goal', team: b.team });
+                audioEvents.push({ timeSec, type: 'goal', team: scorer });
                 goalMinutes.push({
-                  team: b.team,
+                  team: scorer,
                   minute: Math.max(1, matchMinute),
                   timeSec
                 });
@@ -464,73 +410,72 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
                 scoredThisFrame = true;
                 break;
               }
-
-              // Ball is partially inside the goal mouth — let it keep moving until fully in or bounced out
-              continue;
+              break;
             }
+          }
 
-            // Not aligned inside goal mouth -> bounce off circular arena ring or goalposts
-            if (distFromCenter >= maxDist) {
-              const nx = rx / (distFromCenter || 1);
-              const ny = ry / (distFromCenter || 1);
-              b.x = arenaCenter.x + nx * maxDist;
-              b.y = arenaCenter.y + ny * maxDist;
+          if (!insideAnyGoalMouth && !scoredThisFrame && distFromCenter >= maxDist) {
+            const nx = rx / (distFromCenter || 1);
+            const ny = ry / (distFromCenter || 1);
+            ball.x = arenaCenter.x + nx * maxDist;
+            ball.y = arenaCenter.y + ny * maxDist;
 
-              const dot = b.vx * nx + b.vy * ny;
-              if (dot > 0) {
-                const restitution = 1.02;
-                b.vx -= (1 + restitution) * dot * nx;
-                b.vy -= (1 + restitution) * dot * ny;
+            const dot = ball.vx * nx + ball.vy * ny;
+            if (dot > 0) {
+              const restitution = 1.02;
+              ball.vx -= (1 + restitution) * dot * nx;
+              ball.vy -= (1 + restitution) * dot * ny;
 
-                // Small tangential jitter keeps trajectories lively and unpredictable
-                const tx = -ny;
-                const ty = nx;
-                const jitter = (rand() - 0.5) * 90;
-                b.vx += tx * jitter;
-                b.vy += ty * jitter;
+              const tx = -ny;
+              const ty = nx;
+              const jitter = (rand() - 0.5) * 110;
+              ball.vx += tx * jitter;
+              ball.vy += ty * jitter;
 
-                clampSpeed(b);
-                ringPulse = Math.max(ringPulse, 0.35);
+              clampSpeed(ball);
+              ringPulse = Math.max(ringPulse, 0.35);
 
-                const wallX = arenaCenter.x + nx * arenaRadius;
-                const wallY = arenaCenter.y + ny * arenaRadius;
-                spawnSparks(wallX, wallY, 6, ['#c084fc', '#a855f7', '#ffffff'], 0.8);
+              const wallX = arenaCenter.x + nx * arenaRadius;
+              const wallY = arenaCenter.y + ny * arenaRadius;
+              spawnSparks(wallX, wallY, 6, ['#c084fc', '#a855f7', '#ffffff'], 0.8);
 
-                if (timeSec - lastBounceAudioTime > 0.05) {
-                  audioEvents.push({ timeSec, type: 'bounce', intensity: Math.min(1, dot / 650) });
-                  lastBounceAudioTime = timeSec;
-                }
+              if (timeSec - lastBounceAudioTime > 0.05) {
+                audioEvents.push({ timeSec, type: 'bounce', intensity: Math.min(1, dot / 650) });
+                lastBounceAudioTime = timeSec;
               }
             }
           }
         }
 
-        // Update glowing comet trails
-        for (const b of [homeBall, awayBall]) {
-          b.trail.push({ x: b.x, y: b.y });
-          if (b.trail.length > trailLength) {
-            b.trail.shift();
-          }
+        // Update glowing comet trail
+        ball.trail.push({ x: ball.x, y: ball.y });
+        if (ball.trail.length > trailLength) {
+          ball.trail.shift();
         }
       }
     } else if (isHalftime || timeSec >= fulltimeStartSec) {
       // Gentle slow-motion stop during Half-Time break or after Full-Time whistle
-      for (const b of [homeBall, awayBall]) {
-        b.vx *= 0.92;
-        b.vy *= 0.92;
-        b.x += b.vx * dt;
-        b.y += b.vy * dt;
-        const rx = b.x - arenaCenter.x;
-        const ry = b.y - arenaCenter.y;
-        const d = Math.hypot(rx, ry);
-        const maxD = arenaRadius - b.radius;
-        if (d > maxD) {
-          b.x = arenaCenter.x + (rx / d) * maxD;
-          b.y = arenaCenter.y + (ry / d) * maxD;
-        }
-        if (b.trail.length > 0) b.trail.shift();
+      ball.vx *= 0.92;
+      ball.vy *= 0.92;
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+      const rx = ball.x - arenaCenter.x;
+      const ry = ball.y - arenaCenter.y;
+      const d = Math.hypot(rx, ry);
+      const maxD = arenaRadius - ball.radius;
+      if (d > maxD) {
+        ball.x = arenaCenter.x + (rx / d) * maxD;
+        ball.y = arenaCenter.y + (ry / d) * maxD;
       }
+      if (ball.trail.length > 0) ball.trail.shift();
     }
+
+    const ballSnapshot = {
+      x: ball.x,
+      y: ball.y,
+      radius: ball.radius,
+      trail: ball.trail.map((pt) => ({ ...pt }))
+    };
 
     frames.push({
       frameIndex: f,
@@ -543,20 +488,12 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       homeGoalMinutes: goalMinutes.filter((g) => g.team === 'home').map((g) => g.minute),
       awayGoalMinutes: goalMinutes.filter((g) => g.team === 'away').map((g) => g.minute),
       goalAngle,
+      awayGoalAngle: goalAngle + Math.PI,
       goalHalfAngle,
       ringPulse,
-      homeBall: {
-        x: homeBall.x,
-        y: homeBall.y,
-        radius: homeBall.radius,
-        trail: homeBall.trail.map((pt) => ({ ...pt }))
-      },
-      awayBall: {
-        x: awayBall.x,
-        y: awayBall.y,
-        radius: awayBall.radius,
-        trail: awayBall.trail.map((pt) => ({ ...pt }))
-      },
+      homeBall: ballSnapshot,
+      awayBall: ballSnapshot,
+      ball: { ...ballSnapshot, angle: ballSpinAngle },
       particles: particles.map((p) => ({ ...p })),
       goalCelebration: goalCelebration ? { ...goalCelebration } : null
     });
