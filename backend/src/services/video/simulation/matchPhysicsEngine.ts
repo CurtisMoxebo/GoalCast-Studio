@@ -134,7 +134,7 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
   let homeScore = 0;
   let awayScore = 0;
   let goalAngle = (rand() * Math.PI * 2) - Math.PI;
-  let goalAngularSpeed = (rand() > 0.5 ? 1 : -1) * (0.68 + rand() * 0.22);
+  const firstHalfGoalAngularSpeed = (rand() > 0.5 ? 1 : -1) * (0.74 + rand() * 0.16);
   let ringPulse = 0;
   let goalPauseRemaining = 0;
   let goalCelebration: GoalCelebrationState | null = null;
@@ -276,9 +276,12 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       }
     }
 
-    // Rotate goal net smoothly only after whistle release & while not in goal celebration freeze
+    // Rotate goal net smoothly in one constant direction during the 1st half (1'-45'),
+    // then reverse direction for the 2nd half (46'-90'), paused during goal celebration freeze.
     if (timeSec >= kickoffReleaseSec && timeSec < fulltimeStartSec && goalPauseRemaining <= 0) {
-      goalAngle += goalAngularSpeed * dt;
+      const currentAngularSpeed =
+        matchMinute <= 45 ? firstHalfGoalAngularSpeed : -firstHalfGoalAngularSpeed;
+      goalAngle += currentAngularSpeed * dt;
     }
 
     // Physics step starts strictly after the kickoff whistle finishes blowing
@@ -417,7 +420,6 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
                   remainingSec: 1.5,
                   maxSec: 1.5
                 };
-                goalAngularSpeed = -goalAngularSpeed * (0.9 + rand() * 0.2);
 
                 audioEvents.push({ timeSec, type: 'goal', team: b.team });
                 goalMinutes.push({

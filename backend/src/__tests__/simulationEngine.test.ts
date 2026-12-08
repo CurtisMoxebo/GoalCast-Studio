@@ -44,6 +44,17 @@ test('MatchPhysicsEngine: simulates deterministic 2D match with balls inside are
   const awayGoals = sim.goalMinutes.filter((g) => g.team === 'away').length;
   assert.equal(sim.homeScore, homeGoals);
   assert.equal(sim.awayScore, awayGoals);
+
+  // Rotation direction stays consistent in 1st half and reverses in 2nd half
+  const fFirstHalfA = sim.frames.find((fr) => fr.matchMinute === 15 && !fr.goalCelebration);
+  const fFirstHalfB = fFirstHalfA ? sim.frames[fFirstHalfA.frameIndex + 1] : undefined;
+  const fSecondHalfA = sim.frames.find((fr) => fr.matchMinute === 65 && !fr.goalCelebration);
+  const fSecondHalfB = fSecondHalfA ? sim.frames[fSecondHalfA.frameIndex + 1] : undefined;
+  assert.ok(fFirstHalfA && fFirstHalfB && fSecondHalfA && fSecondHalfB);
+  const dir1 = Math.sign(fFirstHalfB.goalAngle - fFirstHalfA.goalAngle);
+  const dir2 = Math.sign(fSecondHalfB.goalAngle - fSecondHalfA.goalAngle);
+  assert.notEqual(dir1, 0);
+  assert.equal(dir2, -dir1, 'Goal ring rotation direction must reverse in 2nd half');
 });
 
 test('MatchPhysicsEngine: same seed reproduces identical outcome, different seeds vary', () => {
