@@ -273,8 +273,8 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       }
     }
 
-    // Rotate goal net smoothly
-    if (timeSec >= kickoffEndSec * 0.4 && timeSec < fulltimeStartSec) {
+    // Rotate goal net smoothly (paused during goal celebration freeze)
+    if (timeSec >= kickoffEndSec * 0.4 && timeSec < fulltimeStartSec && goalPauseRemaining <= 0) {
       goalAngle += goalAngularSpeed * dt;
     }
 
