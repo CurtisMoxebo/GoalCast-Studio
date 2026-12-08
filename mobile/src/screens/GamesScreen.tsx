@@ -624,7 +624,7 @@ export const GamesScreen: React.FC = () => {
     setActiveGameForPicker(null);
   };
 
-  const handleSimulateGame = async (game: UpcomingGame) => {
+  const executeSimulationForGame = async (game: UpcomingGame) => {
     if (isStartingSimulation) return;
     triggerHaptic();
     setIsStartingSimulation(true);
@@ -654,6 +654,26 @@ export const GamesScreen: React.FC = () => {
     } finally {
       setIsStartingSimulation(false);
     }
+  };
+
+  const handleSimulateGame = (game: UpcomingGame) => {
+    if (isStartingSimulation) return;
+    triggerHaptic();
+    Alert.alert(
+      'Simulate Match?',
+      `Generate a 60-second neon match simulation for:\n\n${game.homeTeam} vs ${game.awayTeam}${
+        game.competition ? `\n(${game.competition})` : ''
+      }`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Generate Video',
+          onPress: () => {
+            executeSimulationForGame(game);
+          }
+        }
+      ]
+    );
   };
 
   const handleNextToWizard = () => {
