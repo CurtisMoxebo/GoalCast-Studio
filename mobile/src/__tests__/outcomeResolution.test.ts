@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mobileApi } from '../services/api';
-import { buildRecapDefaultDescription } from '../utils/dateUtils';
+import {
+  buildRecapDefaultDescription,
+  buildSimulationDefaultDescription
+} from '../utils/dateUtils';
 import {
   areAllGameScoresSet,
   evaluateSelectionFromScore,
@@ -101,6 +104,11 @@ test('Mobile Score API: exposes updateGameScore, fetchAiGroupScores, generateRec
   assert.equal(typeof mobileApi.updateGameScore, 'function');
   assert.equal(typeof mobileApi.fetchAiGroupScores, 'function');
   assert.equal(typeof mobileApi.generateRecapVideo, 'function');
+  assert.equal(typeof mobileApi.generateSimulationVideo, 'function');
+
+  const simDesc = buildSimulationDefaultDescription('Real Madrid', 'Barcelona', 'La Liga');
+  assert.ok(simDesc.includes('Real Madrid vs Barcelona'));
+  assert.ok(simDesc.includes('#simulation'));
 
   assert.equal(areAllGameScoresSet([]), false);
   assert.equal(

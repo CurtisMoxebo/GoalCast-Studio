@@ -235,3 +235,15 @@ export function buildCorrectScoreDefaultDescription(dateStr: string): string {
   const formattedDate = formatOrdinalDate(cleanDate);
   return `Exact score predictions for ${formattedDate} 🎯⚽🔥\n#football #soccer #correctscore #predictions #fyp`;
 }
+
+/**
+ * Builds the default social description for a single-match simulation video.
+ */
+export function buildSimulationDefaultDescription(
+  homeTeam: string,
+  awayTeam: string,
+  competition?: string
+): string {
+  const leagueTag = competition ? ` (${competition})` : '';
+  return `${homeTeam} vs ${awayTeam}${leagueTag} • Match Simulation ⚽⚡\nWho wins this clash? Comment below!\n#football #soccer #simulation #fyp`;
+}

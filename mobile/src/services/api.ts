@@ -208,6 +208,28 @@ export class MobileApiService {
     return res.json();
   }
 
+  async generateSimulationVideo(payload: {
+    homeTeam: string;
+    awayTeam: string;
+    homeTeamLogo?: string;
+    awayTeamLogo?: string;
+    competition: string;
+    targetDate?: string;
+    kickoffTime?: string;
+    durationSeconds?: number;
+  }): Promise<{ jobId: string; videoType: 'SIMULATION'; status: string }> {
+    const res = await fetch(`${this.baseUrl}/api/video/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to start match simulation video');
+    }
+    return res.json();
+  }
+
   async scheduleSocialPost(payload: {
     groupId: string;
     jobId?: string;
