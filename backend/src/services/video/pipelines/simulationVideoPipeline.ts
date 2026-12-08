@@ -289,6 +289,28 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
   ) {
     const { width, height, arenaCenter, arenaRadius } = params;
 
+    // Camera vibration / screen-shake effect on goal impact (decays smoothly over 0.55s)
+    let shakeX = 0;
+    let shakeY = 0;
+    if (frame.goalCelebration) {
+      const elapsed = frame.goalCelebration.maxSec - frame.goalCelebration.remainingSec;
+      const shakeDur = 0.55;
+      if (elapsed >= 0 && elapsed < shakeDur) {
+        const decay = Math.pow(1 - elapsed / shakeDur, 1.8);
+        const amp = 18 * decay;
+        shakeX = Math.sin(elapsed * 95) * amp;
+        shakeY = Math.cos(elapsed * 118) * amp * 0.85;
+      }
+    }
+
+    ctx.fillStyle = '#050516';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.save();
+    if (shakeX !== 0 || shakeY !== 0) {
+      ctx.translate(shakeX, shakeY);
+    }
+
     // 1. Background
     ctx.drawImage(bgCanvas, 0, 0);
 
@@ -586,6 +608,9 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     ctx.shadowColor = 'rgba(251, 77, 61, 0.45)';
     ctx.shadowBlur = 14;
     ctx.fillText(compText, width / 2, height - 115);
+    ctx.restore();
+
+    // End camera vibration transform
     ctx.restore();
   }
 
