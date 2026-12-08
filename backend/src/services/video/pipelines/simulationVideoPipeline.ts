@@ -808,14 +808,41 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.shadowColor = '#38bdf8';
       ctx.shadowBlur = 20;
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 40px Arial, sans-serif';
-      ctx.fillText(winnerText, width / 2, bannerMidY - 18);
+      ctx.font = '900 42px Arial, sans-serif';
+      ctx.fillText(winnerText, width / 2, bannerMidY);
 
-      ctx.shadowColor = '#000000';
-      ctx.shadowBlur = 10;
+      // Prominent centered callout card in the middle of the screen asking which game to see next
+      const cardW = 580;
+      const cardH = 178;
+      const cardX = (width - cardW) / 2;
+      const cardY = arenaCenter.y - cardH / 2;
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 26;
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 28);
+      ctx.fill();
+
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#facc15';
+      ctx.shadowColor = '#facc15';
+      ctx.shadowBlur = 18;
+      ctx.stroke();
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 32px Arial, sans-serif';
+      ctx.fillText('WHICH GAME SHOULD WE', width / 2, arenaCenter.y - 38);
+
       ctx.fillStyle = '#fde047';
-      ctx.font = '800 24px Arial, sans-serif';
-      ctx.fillText('WHICH GAME WOULD YOU LIKE TO SEE NEXT?', width / 2, bannerMidY + 26);
+      ctx.font = '900 40px Arial, sans-serif';
+      ctx.fillText('SIMULATE NEXT?', width / 2, arenaCenter.y + 10);
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '800 22px Arial, sans-serif';
+      ctx.fillText('DROP IT IN THE COMMENTS!', width / 2, arenaCenter.y + 54);
       ctx.restore();
     }
 
