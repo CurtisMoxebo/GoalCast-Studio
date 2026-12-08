@@ -11,18 +11,24 @@ test('MatchPhysicsEngine: simulates deterministic 2D match with balls inside are
     seed: 123456
   });
 
-  // 0.75s kickoff whistle hold + 30s active play + 3.0s full-time outro = 33.75s (1013 frames)
-  assert.equal(sim.frames.length, Math.round(33.75 * 30));
+  // 0.75s kickoff + 15s 1st half + 1.8s HT break + 15s 2nd half + 3.0s FT = 35.55s
+  assert.equal(sim.frames.length, Math.round(35.55 * 30));
   assert.equal(sim.frames[0].clockLabel, 'GO!');
   // Balls remain stationary while the kickoff whistle is blowing (0.0s..0.5s)
   assert.equal(sim.frames[15].homeBall.x, sim.frames[0].homeBall.x);
   assert.equal(sim.frames[15].homeBall.y, sim.frames[0].homeBall.y);
   assert.equal(sim.frames[sim.frames.length - 1].clockLabel, 'FT');
 
-  // Kickoff and fulltime audio events exist
+  // Kickoff, halftime, and fulltime audio events exist
   assert.ok(sim.audioEvents.some((e) => e.type === 'kickoff'));
+  assert.ok(sim.audioEvents.some((e) => e.type === 'halftime'));
   assert.ok(sim.audioEvents.some((e) => e.type === 'fulltime'));
   assert.ok(sim.audioEvents.some((e) => e.type === 'bounce'));
+
+  // Ring stops rotating during Half-Time break
+  const htFrames = sim.frames.filter((fr) => fr.clockPhase === 'HALFTIME');
+  assert.ok(htFrames.length > 10, 'Should have Half-Time break frames');
+  assert.equal(htFrames[0].goalAngle, htFrames[htFrames.length - 1].goalAngle, 'Ring must stop during HT');
 
   // Every ball stays inside the arena or inside the goal net pocket
   const maxAllowed = sim.arenaRadius + sim.goalNetDepth;

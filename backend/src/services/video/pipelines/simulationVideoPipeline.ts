@@ -74,6 +74,8 @@ function synthesizeSimulationAudioWav(
 
     if (ev.type === 'kickoff') {
       addWhistle(ev.timeSec, 0.38, 0.3);
+    } else if (ev.type === 'halftime') {
+      addWhistle(ev.timeSec, 0.45, 0.3);
     } else if (ev.type === 'fulltime') {
       addWhistle(ev.timeSec, 0.22, 0.28);
       addWhistle(ev.timeSec + 0.32, 0.22, 0.28);
@@ -484,9 +486,9 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     ctx.fillText(String(frame.homeScore), 252, hudY + 4);
     ctx.fillText(String(frame.awayScore), width - 252, hudY + 4);
 
-    // Match Clock (white -> amber at 65'+ -> red at 85'+/FT)
+    // Match Clock (white -> amber at HT & 65'+ -> red at 85'+/FT)
     let clockColor = '#ffffff';
-    if (frame.clockPhase === 'LATE') clockColor = '#f97316';
+    if (frame.clockPhase === 'HALFTIME' || frame.clockPhase === 'LATE') clockColor = '#f97316';
     else if (frame.clockPhase === 'STOPPAGE' || frame.clockPhase === 'FULLTIME') clockColor = '#ef4444';
     ctx.fillStyle = clockColor;
     ctx.font = '900 44px Arial, sans-serif';
@@ -733,6 +735,16 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
         width / 2,
         arenaCenter.y + arenaRadius + 138
       );
+      ctx.restore();
+    } else if (frame.clockPhase === 'HALFTIME') {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = '#f97316';
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = '#fed7aa';
+      ctx.font = '900 48px Arial, sans-serif';
+      ctx.fillText('HALF TIME', width / 2, arenaCenter.y + arenaRadius + 96);
       ctx.restore();
     } else if (frame.clockPhase === 'FULLTIME') {
       const winnerText =

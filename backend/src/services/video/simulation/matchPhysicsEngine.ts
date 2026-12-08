@@ -26,7 +26,7 @@ export interface SparkParticle {
 
 export interface SimulationAudioEvent {
   timeSec: number;
-  type: 'kickoff' | 'bounce' | 'ballHit' | 'goal' | 'fulltime';
+  type: 'kickoff' | 'halftime' | 'bounce' | 'ballHit' | 'goal' | 'fulltime';
   team?: 'home' | 'away';
   intensity?: number;
 }
@@ -42,7 +42,7 @@ export interface SimulationFrameSnapshot {
   frameIndex: number;
   timeSec: number;
   clockLabel: string;
-  clockPhase: 'KICKOFF' | 'FIRST_HALF' | 'LATE' | 'STOPPAGE' | 'FULLTIME';
+  clockPhase: 'KICKOFF' | 'FIRST_HALF' | 'HALFTIME' | 'LATE' | 'STOPPAGE' | 'FULLTIME';
   matchMinute: number;
   homeScore: number;
   awayScore: number;
@@ -119,14 +119,19 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
   const trailLength = 18;
 
   // Timeline:
-  // 0.00s..0.75s: Kickoff whistle blows (0.12s..0.50s), balls held still, clock shows "GO!"
-  // 0.75s..(0.75 + playDurationSeconds): Balls released & timer runs 1'->90' for a full minute
-  // (0.75 + playDurationSeconds)..end: Full-time whistle, game stops, 3.0s FT outro
+  // 0.00s..0.75s: Kickoff whistle blows, balls held still, clock shows "GO!"
+  // 0.75s..halftimeStartSec: 1st Half (1'->45', half of playDurationSeconds)
+  // halftimeStartSec..secondHalfStartSec: Half-Time break (1.8s): ring stops, single whistle blows, balls reset
+  // secondHalfStartSec..fulltimeStartSec: 2nd Half (46'->90', ring reverses direction)
+  // fulltimeStartSec..end: Full-time triple whistle, game stops, 3.0s FT outro
   const kickoffReleaseSec = 0.75;
+  const halfPlaySec = playDurationSeconds / 2;
+  const halftimeBreakSec = 1.8;
   const fulltimeOutroSec = 3.0;
-  const fulltimeStartSec = kickoffReleaseSec + playDurationSeconds;
+  const halftimeStartSec = kickoffReleaseSec + halfPlaySec;
+  const secondHalfStartSec = halftimeStartSec + halftimeBreakSec;
+  const fulltimeStartSec = secondHalfStartSec + halfPlaySec;
   const durationSeconds = fulltimeStartSec + fulltimeOutroSec;
-  const playSpanSec = playDurationSeconds;
 
   const totalFrames = Math.round(durationSeconds * fps);
   const dt = 1 / fps;
@@ -212,10 +217,12 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
     }
   };
 
-  // Kickoff & Fulltime whistles
+  // Kickoff, Half-Time (single whistle), and Full-Time whistles
   audioEvents.push({ timeSec: 0.12, type: 'kickoff' });
+  audioEvents.push({ timeSec: halftimeStartSec, type: 'halftime' });
   audioEvents.push({ timeSec: fulltimeStartSec, type: 'fulltime' });
 
+  let secondHalfRespawned = false;
   const frames: SimulationFrameSnapshot[] = [];
 
   for (let f = 0; f < totalFrames; f++) {
@@ -230,13 +237,22 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       clockLabel = 'GO!';
       clockPhase = 'KICKOFF';
       matchMinute = 0;
+    } else if (timeSec < halftimeStartSec) {
+      const progress1 = Math.min(1, (timeSec - kickoffReleaseSec) / halfPlaySec);
+      matchMinute = Math.max(1, Math.min(45, Math.ceil(progress1 * 45)));
+      clockLabel = `${matchMinute}'`;
+      clockPhase = 'FIRST_HALF';
+    } else if (timeSec < secondHalfStartSec) {
+      clockLabel = 'HT';
+      clockPhase = 'HALFTIME';
+      matchMinute = 45;
     } else if (timeSec >= fulltimeStartSec) {
       clockLabel = 'FT';
       clockPhase = 'FULLTIME';
       matchMinute = 90;
     } else {
-      const progress = Math.min(1, (timeSec - kickoffReleaseSec) / playSpanSec);
-      matchMinute = Math.max(1, Math.min(90, Math.ceil(progress * 90)));
+      const progress2 = Math.min(1, (timeSec - secondHalfStartSec) / halfPlaySec);
+      matchMinute = Math.max(46, Math.min(90, 45 + Math.ceil(progress2 * 45)));
       clockLabel = `${matchMinute}'`;
       if (matchMinute >= 85) {
         clockPhase = 'STOPPAGE';
@@ -245,6 +261,15 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       } else {
         clockPhase = 'FIRST_HALF';
       }
+    }
+
+    // Respawn balls cleanly at kickoff spots when the 2nd half restarts
+    if (timeSec >= secondHalfStartSec && !secondHalfRespawned) {
+      secondHalfRespawned = true;
+      goalPauseRemaining = 0;
+      const respawned = spawnBalls();
+      homeBall = respawned.home;
+      awayBall = respawned.away;
     }
 
     // Decay ring pulse & celebration timer
@@ -276,16 +301,18 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       }
     }
 
-    // Rotate goal net smoothly in one constant direction during the 1st half (1'-45'),
-    // then reverse direction for the 2nd half (46'-90'), paused during goal celebration freeze.
-    if (timeSec >= kickoffReleaseSec && timeSec < fulltimeStartSec && goalPauseRemaining <= 0) {
+    // Active play window (1st half and 2nd half, strictly paused during HT break)
+    const isHalftime = timeSec >= halftimeStartSec && timeSec < secondHalfStartSec;
+    const isPlaying =
+      (timeSec >= kickoffReleaseSec && timeSec < halftimeStartSec) ||
+      (timeSec >= secondHalfStartSec && timeSec < fulltimeStartSec);
+
+    // Rotate goal net smoothly during active halves (stopped during kickoff, HT break, FT, and goal freeze)
+    if (isPlaying && goalPauseRemaining <= 0) {
       const currentAngularSpeed =
-        matchMinute <= 45 ? firstHalfGoalAngularSpeed : -firstHalfGoalAngularSpeed;
+        timeSec < halftimeStartSec ? firstHalfGoalAngularSpeed : -firstHalfGoalAngularSpeed;
       goalAngle += currentAngularSpeed * dt;
     }
-
-    // Physics step starts strictly after the kickoff whistle finishes blowing
-    const isPlaying = timeSec >= kickoffReleaseSec && timeSec < fulltimeStartSec;
 
     if (isPlaying) {
       if (goalPauseRemaining > 0) {
@@ -480,8 +507,8 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
           }
         }
       }
-    } else if (timeSec >= fulltimeStartSec) {
-      // Gentle slow-motion drift after full-time whistle
+    } else if (isHalftime || timeSec >= fulltimeStartSec) {
+      // Gentle slow-motion stop during Half-Time break or after Full-Time whistle
       for (const b of [homeBall, awayBall]) {
         b.vx *= 0.92;
         b.vy *= 0.92;
