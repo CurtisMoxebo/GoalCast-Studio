@@ -301,6 +301,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       const weekday = d.toLocaleDateString('en-US', { weekday: 'long' });
       const month = d.toLocaleDateString('en-US', { month: 'short' });
       const day = d.getDate();
+      const year = d.getFullYear();
       const ordinal =
         day > 3 && day < 21
           ? 'th'
@@ -311,7 +312,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
               : day % 10 === 3
                 ? 'rd'
                 : 'th';
-      return `${weekday} ${day}${ordinal} ${month}`;
+      return `${weekday} ${day}${ordinal} ${month} ${year}`;
     } catch {
       return dateStr;
     }
@@ -767,45 +768,32 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.restore();
     }
 
-    // 9. Bottom Competition Logo + Smaller Blue Competition Name & Game Date
+    // 9. Bottom Competition Logo (on top), Blue Competition Name, & Game Date (with year)
     ctx.save();
     const compText = (params.competition || 'FOOTBALL').toUpperCase();
-    const compFontSize = compText.length > 20 ? 32 : compText.length > 14 ? 38 : 44;
-    ctx.font = `900 ${compFontSize}px Arial, sans-serif`;
+    const compFontSize = compText.length > 20 ? 30 : compText.length > 14 ? 36 : 42;
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const textWidth = ctx.measureText(compText).width;
-    const compY = height - 128;
 
     if (params.compImg) {
-      const logoSize = 48;
-      const gap = 14;
-      const totalRowW = logoSize + gap + textWidth;
-      const startX = (width - totalRowW) / 2;
-
+      const logoSize = 54;
       ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
       ctx.shadowBlur = 10;
-      ctx.drawImage(params.compImg, startX, compY - logoSize / 2, logoSize, logoSize);
-
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#38bdf8';
-      ctx.shadowColor = 'rgba(56, 189, 248, 0.5)';
-      ctx.shadowBlur = 12;
-      ctx.fillText(compText, startX + logoSize + gap, compY + 2);
-    } else {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#38bdf8';
-      ctx.shadowColor = 'rgba(56, 189, 248, 0.5)';
-      ctx.shadowBlur = 12;
-      ctx.fillText(compText, width / 2, compY);
+      ctx.drawImage(params.compImg, width / 2 - logoSize / 2, height - 208, logoSize, logoSize);
     }
 
+    ctx.font = `900 ${compFontSize}px Arial, sans-serif`;
+    ctx.fillStyle = '#38bdf8';
+    ctx.shadowColor = 'rgba(56, 189, 248, 0.5)';
+    ctx.shadowBlur = 12;
+    ctx.fillText(compText, width / 2, height - 120);
+
     if (params.gameDateLabel) {
-      ctx.textAlign = 'center';
-      ctx.font = '800 30px Arial, sans-serif';
+      ctx.font = '800 28px Arial, sans-serif';
       ctx.fillStyle = '#e2e8f0';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
       ctx.shadowBlur = 10;
-      ctx.fillText(params.gameDateLabel, width / 2, height - 74);
+      ctx.fillText(params.gameDateLabel, width / 2, height - 68);
     }
     ctx.restore();
 
