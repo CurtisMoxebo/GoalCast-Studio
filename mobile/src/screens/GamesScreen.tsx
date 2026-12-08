@@ -947,9 +947,6 @@ export const GamesScreen: React.FC = () => {
               ? 'Correct Score Predictions'
               : 'Normal Predictions'}
         </Text>
-        {isSimulationMode && (
-          <Text style={styles.modeHeaderHint}>Tap a match to simulate</Text>
-        )}
       </View>
 
       {/* Search Bar: Placed at the top */}
