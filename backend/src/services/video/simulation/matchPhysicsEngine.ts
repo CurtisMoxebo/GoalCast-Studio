@@ -107,11 +107,11 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
   const rand = createMulberry32(seed);
 
   const arenaCenter: Vec2 = { x: width / 2, y: Math.round(height * 0.485) };
-  const arenaRadius = Math.round(width * 0.382); // ~275px on 720w
-  const ballRadius = Math.round(width * 0.056); // ~40px on 720w
-  const goalHalfAngle = 0.25; // ~28.6 deg goal mouth (~138px wide — fits 80px ball cleanly)
+  const arenaRadius = Math.round(width * 0.398); // ~287px on 720w (wider ring)
+  const ballRadius = Math.round(width * 0.050); // ~36px on 720w
+  const goalHalfAngle = 0.205; // tighter goal post opening (~118px wide for 72px ball)
   const goalHalfWidth = arenaRadius * goalHalfAngle;
-  const goalNetDepth = Math.round(ballRadius * 2.35); // ~94px deep so entire ball fits inside net
+  const goalNetDepth = Math.round(ballRadius * 1.95); // ~70px deep (fits full ball & stays within frame)
 
   const gravity = 760;
   const minSpeed = 330;
