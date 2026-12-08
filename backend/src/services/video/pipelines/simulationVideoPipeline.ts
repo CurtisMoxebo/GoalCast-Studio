@@ -192,53 +192,71 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
   }
 
   /**
-   * Pre-renders the deep midnight stadium spotlight background once for fast per-frame blitting.
+   * Resolves the bundled stadium background image across both tsx dev (src/) and compiled dist/.
    */
-  private createBackgroundCanvas(width: number, height: number) {
+  private resolveStadiumBackgroundPath(): string | null {
+    const candidates = [
+      path.resolve(__dirname, '../../../../assets/simulation_stadium_bg.jpg'),
+      path.resolve(process.cwd(), 'assets/simulation_stadium_bg.jpg'),
+      path.resolve(process.cwd(), 'backend/assets/simulation_stadium_bg.jpg')
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) return p;
+    }
+    return null;
+  }
+
+  /**
+   * Pre-renders the stadium background image (cover-cropped to 720x1280 with a subtle dark scrim
+   * so the scoreboard, neon ring, and league title pop cleanly), falling back to a spotlight gradient.
+   */
+  private async createBackgroundCanvas(width: number, height: number) {
     const bgCanvas = createCanvas(width, height);
     const ctx = bgCanvas.getContext('2d');
+
+    const bgPath = this.resolveStadiumBackgroundPath();
+    if (bgPath) {
+      try {
+        const bgImg = await loadImage(bgPath);
+        const imgAspect = bgImg.width / bgImg.height;
+        const canvasAspect = width / height;
+        let drawW = width;
+        let drawH = height;
+        let offsetX = 0;
+        let offsetY = 0;
+
+        if (imgAspect > canvasAspect) {
+          drawH = height;
+          drawW = height * imgAspect;
+          offsetX = (width - drawW) / 2;
+        } else {
+          drawW = width;
+          drawH = width / imgAspect;
+          offsetY = (height - drawH) / 2;
+        }
+
+        ctx.drawImage(bgImg, offsetX, offsetY, drawW, drawH);
+
+        // Subtle dark gradient scrim at top & bottom for HUD/league text readability
+        const scrim = ctx.createLinearGradient(0, 0, 0, height);
+        scrim.addColorStop(0, 'rgba(5, 7, 24, 0.58)');
+        scrim.addColorStop(0.24, 'rgba(5, 7, 24, 0.22)');
+        scrim.addColorStop(0.76, 'rgba(5, 7, 24, 0.25)');
+        scrim.addColorStop(1, 'rgba(5, 7, 24, 0.65)');
+        ctx.fillStyle = scrim;
+        ctx.fillRect(0, 0, width, height);
+
+        return bgCanvas;
+      } catch (err) {
+        console.warn('[SimulationVideoPipeline] Failed to load stadium background image:', err);
+      }
+    }
 
     const grad = ctx.createLinearGradient(0, 0, 0, height);
     grad.addColorStop(0, '#070924');
     grad.addColorStop(0.5, '#0b0b28');
     grad.addColorStop(1, '#050516');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-
-    // Subtle stadium spotlight beams from top-left and top-right corners
-    const drawBeam = (originX: number, targetX1: number, targetX2: number) => {
-      ctx.save();
-      const beamGrad = ctx.createLinearGradient(originX, 0, (targetX1 + targetX2) / 2, height * 0.92);
-      beamGrad.addColorStop(0, 'rgba(99, 102, 241, 0.20)');
-      beamGrad.addColorStop(0.55, 'rgba(79, 70, 229, 0.08)');
-      beamGrad.addColorStop(1, 'rgba(79, 70, 229, 0)');
-      ctx.fillStyle = beamGrad;
-      ctx.beginPath();
-      ctx.moveTo(originX, 0);
-      ctx.lineTo(targetX1, height);
-      ctx.lineTo(targetX2, height);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    };
-
-    drawBeam(0, width * 0.12, width * 0.42);
-    drawBeam(width, width * 0.58, width * 0.88);
-    drawBeam(width * 0.15, width * 0.35, width * 0.65);
-
-    // Soft radial ambient purple glow behind the arena center
-    const centerGlow = ctx.createRadialGradient(
-      width / 2,
-      height * 0.485,
-      60,
-      width / 2,
-      height * 0.485,
-      width * 0.55
-    );
-    centerGlow.addColorStop(0, 'rgba(139, 92, 246, 0.14)');
-    centerGlow.addColorStop(0.65, 'rgba(88, 28, 135, 0.05)');
-    centerGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = centerGlow;
     ctx.fillRect(0, 0, width, height);
 
     return bgCanvas;
@@ -654,7 +672,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     // 3. Render Canvas Frames & Pipe Raw RGBA Directly into FFmpeg
     notify(28, `Rendering ${sim.frames.length} neon simulation frames`);
     const outputVideoPath = path.join(workDir, `goalcast_sim_${input.jobId}.mp4`);
-    const bgCanvas = this.createBackgroundCanvas(width, height);
+    const bgCanvas = await this.createBackgroundCanvas(width, height);
     const frameCanvas = createCanvas(width, height);
     const ctx = frameCanvas.getContext('2d');
 
