@@ -39,7 +39,8 @@ try {
 function synthesizeSimulationAudioWav(
   events: SimulationAudioEvent[],
   durationSeconds: number,
-  outputPath: string
+  outputPath: string,
+  includeSynthesizedGoalSfx = true
 ): void {
   const sampleRate = 44100;
   const numSamples = Math.ceil(durationSeconds * sampleRate);
@@ -106,7 +107,7 @@ function synthesizeSimulationAudioWav(
           gain;
         addSample(startIdx + i, s, s);
       }
-    } else if (ev.type === 'goal') {
+    } else if (ev.type === 'goal' && includeSynthesizedGoalSfx) {
       // Celebratory stadium goal horn + chord + crowd cheer burst
       const dur = 1.25;
       const len = Math.floor(dur * sampleRate);
@@ -216,6 +217,21 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       path.resolve(__dirname, '../../../../assets/simulation_stadium_crowd.mp3'),
       path.resolve(process.cwd(), 'assets/simulation_stadium_crowd.mp3'),
       path.resolve(process.cwd(), 'backend/assets/simulation_stadium_crowd.mp3')
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) return p;
+    }
+    return null;
+  }
+
+  /**
+   * Resolves the bundled stadium goal roar SFX across both tsx dev (src/) and compiled dist/.
+   */
+  private resolveGoalRoarAudioPath(): string | null {
+    const candidates = [
+      path.resolve(__dirname, '../../../../assets/simulation_goal_roar.mp3'),
+      path.resolve(process.cwd(), 'assets/simulation_goal_roar.mp3'),
+      path.resolve(process.cwd(), 'backend/assets/simulation_goal_roar.mp3')
     ];
     for (const p of candidates) {
       if (fs.existsSync(p)) return p;
@@ -991,8 +1007,14 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
         : Promise.resolve(null)
     ]);
 
+    const goalRoarAudioPath = this.resolveGoalRoarAudioPath();
     const audioWavPath = path.join(workDir, 'sim_audio.wav');
-    synthesizeSimulationAudioWav(sim.audioEvents, sim.durationSeconds, audioWavPath);
+    synthesizeSimulationAudioWav(
+      sim.audioEvents,
+      sim.durationSeconds,
+      audioWavPath,
+      !goalRoarAudioPath
+    );
 
     // 3. Render Canvas Frames & Pipe Raw RGBA Directly into FFmpeg
     notify(28, `Rendering ${sim.frames.length} neon simulation frames`);
@@ -1020,14 +1042,40 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
         audioWavPath
       ];
 
+      let nextInputIdx = 2;
+      const audioFilterParts: string[] = [
+        '[1:a]volume=1.05,aformat=sample_rates=44100:channel_layouts=stereo[sfx]'
+      ];
+      const mixLabels: string[] = ['[sfx]'];
+
       if (crowdAudioPath) {
+        const crowdIdx = nextInputIdx++;
+        ffArgs.push('-stream_loop', '-1', '-i', crowdAudioPath);
+        audioFilterParts.push(
+          `[${crowdIdx}:a]volume=0.35,aformat=sample_rates=44100:channel_layouts=stereo[crowd]`
+        );
+        mixLabels.push('[crowd]');
+      }
+
+      if (goalRoarAudioPath && sim.goalMinutes.length > 0) {
+        for (let gIdx = 0; gIdx < sim.goalMinutes.length; gIdx++) {
+          const roarInputIdx = nextInputIdx++;
+          const delayMs = Math.max(0, Math.round(sim.goalMinutes[gIdx].timeSec * 1000));
+          ffArgs.push('-i', goalRoarAudioPath);
+          audioFilterParts.push(
+            `[${roarInputIdx}:a]volume=1.35,afade=t=out:st=2.05:d=1.0,aformat=sample_rates=44100:channel_layouts=stereo,adelay=${delayMs}|${delayMs}[goal_roar_${gIdx}]`
+          );
+          mixLabels.push(`[goal_roar_${gIdx}]`);
+        }
+      }
+
+      if (mixLabels.length > 1) {
+        audioFilterParts.push(
+          `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=0,loudnorm=I=-16:TP=-1.5:LRA=11[aout]`
+        );
         ffArgs.push(
-          '-stream_loop',
-          '-1',
-          '-i',
-          crowdAudioPath,
           '-filter_complex',
-          '[1:a]volume=1.05,aformat=sample_rates=44100:channel_layouts=stereo[sfx];[2:a]volume=0.35,aformat=sample_rates=44100:channel_layouts=stereo[crowd];[sfx][crowd]amix=inputs=2:duration=first:dropout_transition=0,loudnorm=I=-16:TP=-1.5:LRA=11[aout]',
+          audioFilterParts.join(';'),
           '-map',
           '0:v:0',
           '-map',

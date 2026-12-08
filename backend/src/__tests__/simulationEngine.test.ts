@@ -52,9 +52,13 @@ test('MatchPhysicsEngine: simulates deterministic 2D match with balls inside are
   assert.equal(sim.awayScore, awayGoals);
 
   // Rotation direction stays consistent in 1st half and reverses in 2nd half
-  const fFirstHalfA = sim.frames.find((fr) => fr.matchMinute === 15 && !fr.goalCelebration);
+  const fFirstHalfA = sim.frames.find(
+    (fr) => fr.matchMinute >= 5 && fr.matchMinute <= 40 && !fr.goalCelebration
+  );
   const fFirstHalfB = fFirstHalfA ? sim.frames[fFirstHalfA.frameIndex + 1] : undefined;
-  const fSecondHalfA = sim.frames.find((fr) => fr.matchMinute === 65 && !fr.goalCelebration);
+  const fSecondHalfA = sim.frames.find(
+    (fr) => fr.matchMinute >= 50 && fr.matchMinute <= 85 && !fr.goalCelebration
+  );
   const fSecondHalfB = fSecondHalfA ? sim.frames[fSecondHalfA.frameIndex + 1] : undefined;
   assert.ok(fFirstHalfA && fFirstHalfB && fSecondHalfA && fSecondHalfB);
   const dir1 = Math.sign(fFirstHalfB.goalAngle - fFirstHalfA.goalAngle);
