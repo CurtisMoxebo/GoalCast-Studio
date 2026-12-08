@@ -46,6 +46,8 @@ export interface SimulationFrameSnapshot {
   matchMinute: number;
   homeScore: number;
   awayScore: number;
+  homeGoalMinutes: number[];
+  awayGoalMinutes: number[];
   goalAngle: number;
   goalHalfAngle: number;
   ringPulse: number;
@@ -538,6 +540,8 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
       matchMinute,
       homeScore,
       awayScore,
+      homeGoalMinutes: goalMinutes.filter((g) => g.team === 'home').map((g) => g.minute),
+      awayGoalMinutes: goalMinutes.filter((g) => g.team === 'away').map((g) => g.minute),
       goalAngle,
       goalHalfAngle,
       ringPulse,

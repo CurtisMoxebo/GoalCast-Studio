@@ -449,19 +449,19 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.setLineDash([]);
       ctx.restore();
 
-      // Golden crown/winner pill right below the crest
+      // Golden crown/winner pill right above the winning crest (keeps goal minutes below clear)
       ctx.shadowColor = '#000000';
       ctx.shadowBlur = 8;
       ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.roundRect(-50, 72, 100, 26, 13);
+      ctx.roundRect(-50, -96, 100, 26, 13);
       ctx.fill();
       ctx.shadowBlur = 0;
       ctx.fillStyle = '#0f172a';
       ctx.font = '900 16px Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('WINNER', 0, 86);
+      ctx.fillText('WINNER', 0, -82);
 
       ctx.restore();
     };
@@ -497,6 +497,30 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       '#dc2626'
     );
     ctx.restore();
+
+    // Goal minutes scored underneath each team's logo (e.g. "⚽ 14', 62'")
+    const drawTeamGoalMinutes = (minutes: number[], cx: number) => {
+      if (!minutes || minutes.length === 0) return;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.font = '800 20px Arial, sans-serif';
+      ctx.fillStyle = '#f8fafc';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 8;
+
+      const formatted = minutes.map((m) => `${m}'`);
+      const perLine = 3;
+      for (let row = 0; row < formatted.length; row += perLine) {
+        const chunk = formatted.slice(row, row + perLine).join(', ');
+        const prefix = row === 0 ? '⚽ ' : '';
+        ctx.fillText(`${prefix}${chunk}`, cx, hudY + 78 + (row / perLine) * 24);
+      }
+      ctx.restore();
+    };
+
+    drawTeamGoalMinutes(frame.homeGoalMinutes, 135);
+    drawTeamGoalMinutes(frame.awayGoalMinutes, width - 135);
 
     // Scores
     ctx.save();
