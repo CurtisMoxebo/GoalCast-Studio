@@ -288,6 +288,33 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     ctx.restore();
   }
 
+  private formatGameDateDisplay(dateStr: string): string {
+    try {
+      const clean = (dateStr || '').slice(0, 10);
+      const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const d = m
+        ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+        : new Date(dateStr);
+      if (isNaN(d.getTime())) return dateStr;
+      const weekday = d.toLocaleDateString('en-US', { weekday: 'long' });
+      const month = d.toLocaleDateString('en-US', { month: 'short' });
+      const day = d.getDate();
+      const ordinal =
+        day > 3 && day < 21
+          ? 'th'
+          : day % 10 === 1
+            ? 'st'
+            : day % 10 === 2
+              ? 'nd'
+              : day % 10 === 3
+                ? 'rd'
+                : 'th';
+      return `${weekday} ${day}${ordinal} ${month}`;
+    } catch {
+      return dateStr;
+    }
+  }
+
   private drawFrame(
     ctx: SKRSContext2D,
     bgCanvas: any,
@@ -301,6 +328,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       homeTeam: string;
       awayTeam: string;
       competition: string;
+      gameDateLabel: string;
       homeImg: CanvasImage | null;
       awayImg: CanvasImage | null;
     }
@@ -723,17 +751,25 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.restore();
     }
 
-    // 9. Bottom Competition Label (bold coral-red matching reference video)
+    // 9. Bottom Competition Label & Game Date (e.g. "Wednesday 26th Oct")
     ctx.save();
     const compText = (params.competition || 'FOOTBALL').toUpperCase();
-    const compFontSize = compText.length > 18 ? 44 : compText.length > 12 ? 54 : 68;
+    const compFontSize = compText.length > 18 ? 42 : compText.length > 12 ? 52 : 64;
     ctx.font = `900 ${compFontSize}px Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fb4d3d';
     ctx.shadowColor = 'rgba(251, 77, 61, 0.45)';
     ctx.shadowBlur = 14;
-    ctx.fillText(compText, width / 2, height - 115);
+    ctx.fillText(compText, width / 2, height - 134);
+
+    if (params.gameDateLabel) {
+      ctx.font = '800 30px Arial, sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+      ctx.shadowBlur = 10;
+      ctx.fillText(params.gameDateLabel, width / 2, height - 76);
+    }
     ctx.restore();
 
     // End camera vibration transform
@@ -780,6 +816,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     // 3. Render Canvas Frames & Pipe Raw RGBA Directly into FFmpeg
     notify(28, `Rendering ${sim.frames.length} neon simulation frames`);
     const outputVideoPath = path.join(workDir, `goalcast_sim_${input.jobId}.mp4`);
+    const gameDateLabel = this.formatGameDateDisplay(input.targetDate);
     const bgCanvas = await this.createBackgroundCanvas(width, height);
     const frameCanvas = createCanvas(width, height);
     const ctx = frameCanvas.getContext('2d');
@@ -845,6 +882,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
               homeTeam: input.homeTeam,
               awayTeam: input.awayTeam,
               competition: input.competition,
+              gameDateLabel,
               homeImg,
               awayImg
             });

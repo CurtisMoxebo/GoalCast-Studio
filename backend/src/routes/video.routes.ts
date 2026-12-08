@@ -559,6 +559,8 @@ router.post('/simulate', async (req: Request, res: Response): Promise<void> => {
       homeTeamLogo,
       awayTeamLogo,
       competition = 'Football',
+      targetDate,
+      kickoffTime,
       durationSeconds,
       thumbnailTimestamp,
       seed,
@@ -572,10 +574,17 @@ router.post('/simulate', async (req: Request, res: Response): Promise<void> => {
       ? Math.max(15, Math.min(90, Math.round(parsedDuration)))
       : 60;
 
+    const resolvedDate =
+      typeof targetDate === 'string' && targetDate.trim()
+        ? targetDate.trim()
+        : typeof kickoffTime === 'string' && kickoffTime.trim()
+          ? kickoffTime.trim().slice(0, 10)
+          : new Date().toISOString().split('T')[0];
+
     const renderRequest = {
       type: 'SIMULATION' as const,
       jobId,
-      targetDate: new Date().toISOString().split('T')[0],
+      targetDate: resolvedDate,
       homeTeam: typeof homeTeam === 'string' ? homeTeam.trim() : '',
       awayTeam: typeof awayTeam === 'string' ? awayTeam.trim() : '',
       homeTeamLogo: typeof homeTeamLogo === 'string' ? homeTeamLogo : undefined,
