@@ -1,0 +1,686 @@
+import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import { spawn } from 'child_process';
+import ffmpeg from 'fluent-ffmpeg';
+import { createCanvas, loadImage, Image as CanvasImage, SKRSContext2D } from '@napi-rs/canvas';
+import { teamLogoService } from '../teamLogoService';
+import { VideoComposerResult } from '../videoComposer';
+import {
+  runMatchPhysicsSimulation,
+  SimulationAudioEvent,
+  SimulationFrameSnapshot
+} from '../simulation/matchPhysicsEngine';
+import {
+  IVideoPipeline,
+  SimulationVideoRenderInput,
+  VideoValidationError
+} from './videoTypes';
+
+let ffmpegBinaryPath = 'ffmpeg';
+try {
+  const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
+  const ffprobeInstaller = require('@ffprobe-installer/ffprobe');
+  if (ffmpegInstaller?.path) {
+    ffmpegBinaryPath = ffmpegInstaller.path;
+    ffmpeg.setFfmpegPath(ffmpegInstaller.path);
+  }
+  if (ffprobeInstaller?.path) {
+    ffmpeg.setFfprobePath(ffprobeInstaller.path);
+  }
+} catch (e) {
+  console.warn('[SimulationVideoPipeline] Could not set ffmpeg binary from installer package:', e);
+}
+
+/**
+ * Synthesizes a 44.1kHz stereo 16-bit PCM WAV track containing all timestamped
+ * match simulation SFX (referee whistles, neon wall bounces, ball collisions, and goal roars).
+ */
+function synthesizeSimulationAudioWav(
+  events: SimulationAudioEvent[],
+  durationSeconds: number,
+  outputPath: string
+): void {
+  const sampleRate = 44100;
+  const numSamples = Math.ceil(durationSeconds * sampleRate);
+  const mixL = new Float32Array(numSamples);
+  const mixR = new Float32Array(numSamples);
+
+  const addSample = (idx: number, left: number, right: number) => {
+    if (idx >= 0 && idx < numSamples) {
+      mixL[idx] += left;
+      mixR[idx] += right;
+    }
+  };
+
+  const addWhistle = (startSec: number, durSec: number, gain = 0.28) => {
+    const startIdx = Math.floor(startSec * sampleRate);
+    const len = Math.floor(durSec * sampleRate);
+    for (let i = 0; i < len; i++) {
+      const t = i / sampleRate;
+      const env =
+        Math.min(1, t / 0.02) * Math.min(1, Math.max(0, (durSec - t) / 0.04));
+      const trill = 0.8 + 0.2 * Math.sin(2 * Math.PI * 36 * t);
+      const wave =
+        Math.sin(2 * Math.PI * 2780 * t) * 0.65 +
+        Math.sin(2 * Math.PI * 3020 * t) * 0.35;
+      const s = wave * trill * env * gain;
+      addSample(startIdx + i, s, s);
+    }
+  };
+
+  for (const ev of events) {
+    const startIdx = Math.floor(ev.timeSec * sampleRate);
+
+    if (ev.type === 'kickoff') {
+      addWhistle(ev.timeSec, 0.38, 0.3);
+    } else if (ev.type === 'fulltime') {
+      addWhistle(ev.timeSec, 0.22, 0.28);
+      addWhistle(ev.timeSec + 0.32, 0.22, 0.28);
+      addWhistle(ev.timeSec + 0.64, 0.62, 0.32);
+    } else if (ev.type === 'bounce') {
+      const dur = 0.075;
+      const len = Math.floor(dur * sampleRate);
+      const gain = 0.22 * (0.55 + 0.45 * (ev.intensity ?? 0.7));
+      for (let i = 0; i < len; i++) {
+        const t = i / sampleRate;
+        const env = Math.exp(-t * 42);
+        const freq = 210 + 190 * (1 - t / dur);
+        const s = Math.sin(2 * Math.PI * freq * t) * env * gain;
+        addSample(startIdx + i, s, s);
+      }
+    } else if (ev.type === 'ballHit') {
+      const dur = 0.065;
+      const len = Math.floor(dur * sampleRate);
+      const gain = 0.26 * (0.55 + 0.45 * (ev.intensity ?? 0.8));
+      for (let i = 0; i < len; i++) {
+        const t = i / sampleRate;
+        const env = Math.exp(-t * 50);
+        const freq = 480 - 220 * (t / dur);
+        const s =
+          (Math.sin(2 * Math.PI * freq * t) * 0.7 +
+            Math.sin(2 * Math.PI * freq * 1.9 * t) * 0.3) *
+          env *
+          gain;
+        addSample(startIdx + i, s, s);
+      }
+    } else if (ev.type === 'goal') {
+      // Celebratory stadium goal horn + chord + crowd cheer burst
+      const dur = 1.25;
+      const len = Math.floor(dur * sampleRate);
+      let noiseState = (startIdx + 1337) >>> 0;
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / sampleRate;
+        const hornEnv =
+          Math.min(1, t / 0.03) * Math.exp(-Math.max(0, t - 0.15) * 2.4);
+        const horn =
+          (Math.sin(2 * Math.PI * 261.63 * t) * 0.45 +
+            Math.sin(2 * Math.PI * 329.63 * t) * 0.3 +
+            Math.sin(2 * Math.PI * 392.0 * t) * 0.25) *
+          hornEnv *
+          0.32;
+
+        // Filtered crowd cheer noise
+        noiseState = (Math.imul(noiseState, 1664525) + 1013904223) >>> 0;
+        const white = (noiseState / 4294967296) * 2 - 1;
+        lp = lp * 0.82 + white * 0.18;
+        const crowdEnv =
+          Math.min(1, t / 0.08) * Math.min(1, Math.max(0, (dur - t) / 0.45));
+        const crowd = lp * crowdEnv * 0.28;
+
+        addSample(startIdx + i, horn + crowd, horn + crowd * 0.95);
+      }
+    }
+  }
+
+  // Soft-clip and encode stereo 16-bit PCM WAV
+  const dataBytes = numSamples * 4;
+  const wav = Buffer.alloc(44 + dataBytes);
+
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + dataBytes, 4);
+  wav.write('WAVE', 8);
+  wav.write('fmt ', 12);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); // PCM
+  wav.writeUInt16LE(2, 22); // Stereo
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 4, 28);
+  wav.writeUInt16LE(4, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(dataBytes, 40);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const l = Math.max(-1, Math.min(1, Math.tanh(mixL[i])));
+    const r = Math.max(-1, Math.min(1, Math.tanh(mixR[i])));
+    wav.writeInt16LE(Math.round(l * 32767), offset);
+    wav.writeInt16LE(Math.round(r * 32767), offset + 2);
+    offset += 4;
+  }
+
+  fs.writeFileSync(outputPath, wav);
+}
+
+export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRenderInput> {
+  public readonly type = 'SIMULATION' as const;
+
+  public validate(input: SimulationVideoRenderInput): void {
+    if (!input.homeTeam || !input.homeTeam.trim()) {
+      throw new VideoValidationError('homeTeam is required for match simulation video.');
+    }
+    if (!input.awayTeam || !input.awayTeam.trim()) {
+      throw new VideoValidationError('awayTeam is required for match simulation video.');
+    }
+  }
+
+  private async loadTeamCrestImage(
+    teamName: string,
+    logoUrl?: string
+  ): Promise<CanvasImage | null> {
+    try {
+      const dataUri = await teamLogoService.getLogoDataUri(teamName, logoUrl, 160);
+      if (dataUri) {
+        return await loadImage(dataUri);
+      }
+    } catch (err) {
+      console.warn(`[SimulationVideoPipeline] Could not load crest for ${teamName}:`, err);
+    }
+    return null;
+  }
+
+  /**
+   * Pre-renders the deep midnight stadium spotlight background once for fast per-frame blitting.
+   */
+  private createBackgroundCanvas(width: number, height: number) {
+    const bgCanvas = createCanvas(width, height);
+    const ctx = bgCanvas.getContext('2d');
+
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, '#070924');
+    grad.addColorStop(0.5, '#0b0b28');
+    grad.addColorStop(1, '#050516');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle stadium spotlight beams from top-left and top-right corners
+    const drawBeam = (originX: number, targetX1: number, targetX2: number) => {
+      ctx.save();
+      const beamGrad = ctx.createLinearGradient(originX, 0, (targetX1 + targetX2) / 2, height * 0.92);
+      beamGrad.addColorStop(0, 'rgba(99, 102, 241, 0.20)');
+      beamGrad.addColorStop(0.55, 'rgba(79, 70, 229, 0.08)');
+      beamGrad.addColorStop(1, 'rgba(79, 70, 229, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(originX, 0);
+      ctx.lineTo(targetX1, height);
+      ctx.lineTo(targetX2, height);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawBeam(0, width * 0.12, width * 0.42);
+    drawBeam(width, width * 0.58, width * 0.88);
+    drawBeam(width * 0.15, width * 0.35, width * 0.65);
+
+    // Soft radial ambient purple glow behind the arena center
+    const centerGlow = ctx.createRadialGradient(
+      width / 2,
+      height * 0.485,
+      60,
+      width / 2,
+      height * 0.485,
+      width * 0.55
+    );
+    centerGlow.addColorStop(0, 'rgba(139, 92, 246, 0.14)');
+    centerGlow.addColorStop(0.65, 'rgba(88, 28, 135, 0.05)');
+    centerGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = centerGlow;
+    ctx.fillRect(0, 0, width, height);
+
+    return bgCanvas;
+  }
+
+  private drawCrestOrInitials(
+    ctx: SKRSContext2D,
+    img: CanvasImage | null,
+    teamName: string,
+    cx: number,
+    cy: number,
+    size: number,
+    fallbackColor: string
+  ) {
+    if (img) {
+      ctx.drawImage(img, cx - size / 2, cy - size / 2, size, size);
+      return;
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.46, 0, Math.PI * 2);
+    ctx.fillStyle = fallbackColor;
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${Math.round(size * 0.36)}px Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((teamName || 'FC').slice(0, 2).toUpperCase(), cx, cy + 2);
+    ctx.restore();
+  }
+
+  private drawFrame(
+    ctx: SKRSContext2D,
+    bgCanvas: any,
+    frame: SimulationFrameSnapshot,
+    params: {
+      width: number;
+      height: number;
+      arenaCenter: { x: number; y: number };
+      arenaRadius: number;
+      homeTeam: string;
+      awayTeam: string;
+      competition: string;
+      homeImg: CanvasImage | null;
+      awayImg: CanvasImage | null;
+    }
+  ) {
+    const { width, height, arenaCenter, arenaRadius } = params;
+
+    // 1. Background
+    ctx.drawImage(bgCanvas, 0, 0);
+
+    // 2. Top Scoreboard HUD (Team Crests, Scores, Match Clock)
+    const hudY = 122;
+    this.drawCrestOrInitials(ctx, params.homeImg, params.homeTeam, 135, hudY, 136, '#0284c7');
+    this.drawCrestOrInitials(ctx, params.awayImg, params.awayTeam, width - 135, hudY, 136, '#dc2626');
+
+    // Scores
+    ctx.save();
+    ctx.font = '900 66px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(String(frame.homeScore), 252, hudY + 4);
+    ctx.fillText(String(frame.awayScore), width - 252, hudY + 4);
+
+    // Match Clock (white -> amber at 65'+ -> red at 85'+/FT)
+    let clockColor = '#ffffff';
+    if (frame.clockPhase === 'LATE') clockColor = '#f97316';
+    else if (frame.clockPhase === 'STOPPAGE' || frame.clockPhase === 'FULLTIME') clockColor = '#ef4444';
+    ctx.fillStyle = clockColor;
+    ctx.font = '900 44px Arial, sans-serif';
+    ctx.fillText(frame.clockLabel, width / 2, hudY + 26);
+    ctx.restore();
+
+    // 3. Glowing Neon Circular Arena Ring (with gap at rotating goal opening)
+    const gapStart = frame.goalAngle - frame.goalHalfAngle;
+    const gapEnd = frame.goalAngle + frame.goalHalfAngle;
+    const pulseBoost = frame.ringPulse * 12;
+
+    ctx.save();
+    // Outer neon bloom
+    ctx.beginPath();
+    ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius, gapEnd, gapStart + Math.PI * 2);
+    ctx.strokeStyle = frame.goalCelebration
+      ? 'rgba(250, 204, 21, 0.75)'
+      : 'rgba(168, 85, 247, 0.55)';
+    ctx.lineWidth = 18 + pulseBoost;
+    ctx.shadowColor = frame.goalCelebration ? '#facc15' : '#a855f7';
+    ctx.shadowBlur = 28 + pulseBoost;
+    ctx.stroke();
+
+    // Inner vibrant neon purple/magenta core
+    ctx.beginPath();
+    ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius, gapEnd, gapStart + Math.PI * 2);
+    ctx.strokeStyle = frame.goalCelebration ? '#fef08a' : '#d8b4fe';
+    ctx.lineWidth = 7;
+    ctx.shadowBlur = 12;
+    ctx.stroke();
+
+    // Subtle glowing arc segments along ring (matching neon simulator aesthetic)
+    ctx.setLineDash([28, 22]);
+    ctx.beginPath();
+    ctx.arc(arenaCenter.x, arenaCenter.y, arenaRadius, gapEnd, gapStart + Math.PI * 2);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.shadowBlur = 0;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 4. Rotating Goal Net positioned on the ring circumference at frame.goalAngle
+    ctx.save();
+    ctx.translate(arenaCenter.x, arenaCenter.y);
+    ctx.rotate(frame.goalAngle);
+
+    const netWidth = Math.round(arenaRadius * frame.goalHalfAngle * 2.05);
+    const netDepth = 58;
+    const netX = arenaRadius - 6;
+    const netY = -netWidth / 2;
+
+    // Net interior semi-transparent dark backdrop
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.fillRect(netX, netY, netDepth, netWidth);
+
+    // Cross-hatched mesh lines
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+    ctx.lineWidth = 1.5;
+    for (let x = netX + 9; x < netX + netDepth; x += 9) {
+      ctx.beginPath();
+      ctx.moveTo(x, netY);
+      ctx.lineTo(x, netY + netWidth);
+      ctx.stroke();
+    }
+    for (let y = netY + 9; y < netY + netWidth; y += 9) {
+      ctx.beginPath();
+      ctx.moveTo(netX, y);
+      ctx.lineTo(netX + netDepth, y);
+      ctx.stroke();
+    }
+
+    // White glowing goalposts (U-shape open toward arena center)
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 7;
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.moveTo(netX, netY);
+    ctx.lineTo(netX + netDepth, netY);
+    ctx.lineTo(netX + netDepth, netY + netWidth);
+    ctx.lineTo(netX, netY + netWidth);
+    ctx.stroke();
+    ctx.restore();
+
+    // 5. Glowing Motion Trails for Both Balls
+    const drawTrail = (trail: { x: number; y: number }[], rgb: string) => {
+      if (trail.length < 2) return;
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 1; i < trail.length; i++) {
+        const t = i / trail.length;
+        ctx.beginPath();
+        ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+        ctx.lineTo(trail[i].x, trail[i].y);
+        ctx.strokeStyle = `rgba(${rgb}, ${(t * 0.78).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.5, t * 14);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    drawTrail(frame.homeBall.trail, '56, 189, 248');
+    drawTrail(frame.awayBall.trail, '250, 204, 21');
+
+    // 6. Impact & Goal Spark Particles
+    ctx.save();
+    for (const p of frame.particles) {
+      const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * alpha + 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // 7. Two Bouncing Circular Team Balls
+    const drawBall = (
+      ball: { x: number; y: number; radius: number },
+      img: CanvasImage | null,
+      teamName: string,
+      glowColor: string,
+      fallbackBg: string
+    ) => {
+      ctx.save();
+      // White glowing puck
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 20;
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      // Clip team crest neatly inside circular ball
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.radius - 3, 0, Math.PI * 2);
+      ctx.clip();
+      this.drawCrestOrInitials(
+        ctx,
+        img,
+        teamName,
+        ball.x,
+        ball.y,
+        ball.radius * 1.65,
+        fallbackBg
+      );
+      ctx.restore();
+    };
+
+    drawBall(frame.homeBall, params.homeImg, params.homeTeam, '#38bdf8', '#0284c7');
+    drawBall(frame.awayBall, params.awayImg, params.awayTeam, '#facc15', '#dc2626');
+
+    // 8. Goal Celebration Banner OR Full-Time Winner Banner
+    if (frame.goalCelebration) {
+      const progress = 1 - frame.goalCelebration.remainingSec / frame.goalCelebration.maxSec;
+      const alpha = progress < 0.15 ? progress / 0.15 : Math.min(1, frame.goalCelebration.remainingSec / 0.35);
+      const scorer =
+        frame.goalCelebration.team === 'home' ? params.homeTeam : params.awayTeam;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = '#facc15';
+      ctx.shadowBlur = 24;
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '900 72px Arial, sans-serif';
+      ctx.fillText('GOAL!', width / 2, arenaCenter.y + arenaRadius + 84);
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 28px Arial, sans-serif';
+      ctx.fillText(
+        `${scorer.toUpperCase()}  •  ${frame.goalCelebration.minute}'`,
+        width / 2,
+        arenaCenter.y + arenaRadius + 138
+      );
+      ctx.restore();
+    } else if (frame.clockPhase === 'FULLTIME') {
+      const winnerText =
+        frame.homeScore > frame.awayScore
+          ? `${params.homeTeam.toUpperCase()} WINS!`
+          : frame.awayScore > frame.homeScore
+            ? `${params.awayTeam.toUpperCase()} WINS!`
+            : 'FULL TIME • DRAW!';
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 20;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 44px Arial, sans-serif';
+      ctx.fillText(winnerText, width / 2, arenaCenter.y + arenaRadius + 96);
+      ctx.restore();
+    }
+
+    // 9. Bottom Competition Label (bold coral-red matching reference video)
+    ctx.save();
+    const compText = (params.competition || 'FOOTBALL').toUpperCase();
+    const compFontSize = compText.length > 18 ? 44 : compText.length > 12 ? 54 : 68;
+    ctx.font = `900 ${compFontSize}px Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fb4d3d';
+    ctx.shadowColor = 'rgba(251, 77, 61, 0.45)';
+    ctx.shadowBlur = 14;
+    ctx.fillText(compText, width / 2, height - 115);
+    ctx.restore();
+  }
+
+  public async render(input: SimulationVideoRenderInput): Promise<VideoComposerResult> {
+    this.validate(input);
+
+    const notify = (pct: number, msg: string) => {
+      console.log(`[SimulationVideoPipeline ${input.jobId}] ${pct}%: ${msg}`);
+      input.onProgress?.(pct, msg);
+    };
+
+    notify(5, 'Initializing neon match simulation workspace');
+    const workDir = path.join(os.tmpdir(), 'goalcast_render', input.jobId);
+    if (!fs.existsSync(workDir)) fs.mkdirSync(workDir, { recursive: true });
+
+    const width = 720;
+    const height = 1280;
+    const fps = 30;
+    const durationSeconds = input.durationSeconds ?? 45;
+
+    // 1. Run 2D Physics Simulation
+    notify(12, `Simulating ${input.homeTeam} vs ${input.awayTeam}`);
+    const sim = runMatchPhysicsSimulation({
+      width,
+      height,
+      fps,
+      durationSeconds,
+      seed: input.seed
+    });
+
+    // 2. Load Team Crests & Synthesize Audio Track
+    notify(20, 'Loading team crests & synthesizing match sound effects');
+    const [homeImg, awayImg] = await Promise.all([
+      this.loadTeamCrestImage(input.homeTeam, input.homeTeamLogo),
+      this.loadTeamCrestImage(input.awayTeam, input.awayTeamLogo)
+    ]);
+
+    const audioWavPath = path.join(workDir, 'sim_audio.wav');
+    synthesizeSimulationAudioWav(sim.audioEvents, sim.durationSeconds, audioWavPath);
+
+    // 3. Render Canvas Frames & Pipe Raw RGBA Directly into FFmpeg
+    notify(28, `Rendering ${sim.frames.length} neon simulation frames`);
+    const outputVideoPath = path.join(workDir, `goalcast_sim_${input.jobId}.mp4`);
+    const bgCanvas = this.createBackgroundCanvas(width, height);
+    const frameCanvas = createCanvas(width, height);
+    const ctx = frameCanvas.getContext('2d');
+
+    await new Promise<void>((resolve, reject) => {
+      const ff = spawn(ffmpegBinaryPath, [
+        '-y',
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        'rgba',
+        '-s',
+        `${width}x${height}`,
+        '-r',
+        String(fps),
+        '-i',
+        'pipe:0',
+        '-i',
+        audioWavPath,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '21',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
+        '-shortest',
+        outputVideoPath
+      ]);
+
+      let stderrTail = '';
+      ff.stderr.on('data', (chunk: Buffer) => {
+        stderrTail = (stderrTail + chunk.toString()).slice(-1500);
+      });
+
+      ff.on('error', (err) => reject(err));
+      ff.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`FFmpeg exited with code ${code}: ${stderrTail}`));
+      });
+
+      (async () => {
+        try {
+          const total = sim.frames.length;
+          for (let i = 0; i < total; i++) {
+            this.drawFrame(ctx, bgCanvas, sim.frames[i], {
+              width,
+              height,
+              arenaCenter: sim.arenaCenter,
+              arenaRadius: sim.arenaRadius,
+              homeTeam: input.homeTeam,
+              awayTeam: input.awayTeam,
+              competition: input.competition,
+              homeImg,
+              awayImg
+            });
+
+            const rawRgba = frameCanvas.data();
+            const ok = ff.stdin.write(rawRgba);
+            if (!ok) {
+              await new Promise<void>((res) => ff.stdin.once('drain', res));
+            }
+
+            if (i > 0 && i % 150 === 0) {
+              const pct = 28 + Math.round((i / total) * 64);
+              notify(pct, `Rendering simulation (${Math.round((i / total) * 100)}%)`);
+            }
+          }
+          ff.stdin.end();
+        } catch (writeErr) {
+          ff.kill('SIGKILL');
+          reject(writeErr);
+        }
+      })();
+    });
+
+    // 4. Extract Thumbnail
+    notify(95, 'Extracting thumbnail frame');
+    let thumbnailPath: string | undefined;
+    const thumbTs = Math.min(
+      Math.max(1, input.thumbnailTimestamp ?? Math.round(durationSeconds * 0.5)),
+      Math.max(1, durationSeconds - 1)
+    );
+    try {
+      thumbnailPath = path.join(workDir, 'thumbnail.jpg');
+      await new Promise<void>((resolve, reject) => {
+        ffmpeg(outputVideoPath)
+          .screenshots({
+            timestamps: [thumbTs],
+            filename: path.basename(thumbnailPath!),
+            folder: path.dirname(thumbnailPath!),
+            size: `${width}x${height}`
+          })
+          .on('end', () => resolve())
+          .on('error', (err) => reject(err));
+      });
+    } catch (thumbErr) {
+      console.warn('[SimulationVideoPipeline] Thumbnail extraction failed:', thumbErr);
+      thumbnailPath = undefined;
+    }
+
+    notify(100, `Simulation complete (${sim.homeScore} - ${sim.awayScore})!`);
+    return {
+      videoPath: outputVideoPath,
+      thumbnailPath,
+      durationSeconds: Math.round(sim.durationSeconds)
+    };
+  }
+}
+
+export const simulationVideoPipeline = new SimulationVideoPipeline();

@@ -246,14 +246,18 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
 
     // Decay ring pulse & celebration timer
     ringPulse = Math.max(0, ringPulse - dt * 2.8);
-    if (goalCelebration) {
-      goalCelebration = {
-        ...goalCelebration,
-        remainingSec: goalCelebration.remainingSec - dt
-      };
-      if (goalCelebration.remainingSec <= 0) {
-        goalCelebration = null;
-      }
+    if (goalCelebration !== null) {
+      const currentCeleb: GoalCelebrationState = goalCelebration;
+      const nextRem: number = currentCeleb.remainingSec - dt;
+      goalCelebration =
+        nextRem <= 0
+          ? null
+          : {
+              team: currentCeleb.team,
+              minute: currentCeleb.minute,
+              remainingSec: nextRem,
+              maxSec: currentCeleb.maxSec
+            };
     }
 
     // Update particles
