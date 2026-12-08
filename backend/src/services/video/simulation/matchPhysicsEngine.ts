@@ -76,6 +76,8 @@ export interface SimulationOptions {
   fps?: number;
   durationSeconds?: number;
   seed?: number;
+  homeTeamColor?: string;
+  awayTeamColor?: string;
 }
 
 function createMulberry32(seed: number): () => number {
@@ -433,10 +435,12 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
 
                 const goalX = arenaCenter.x + Math.cos(goalAngle) * (arenaRadius + b.radius);
                 const goalY = arenaCenter.y + Math.sin(goalAngle) * (arenaRadius + b.radius);
+                const homeClr = options.homeTeamColor || '#38bdf8';
+                const awayClr = options.awayTeamColor || '#facc15';
                 const burstColors =
                   b.team === 'home'
-                    ? ['#38bdf8', '#22c55e', '#facc15', '#ffffff']
-                    : ['#f43f5e', '#facc15', '#c084fc', '#ffffff'];
+                    ? [homeClr, '#22c55e', '#facc15', '#ffffff']
+                    : [awayClr, '#f43f5e', '#facc15', '#ffffff'];
 
                 spawnSparks(goalX, goalY, 44, burstColors, 1.55);
                 ringPulse = 1.0;

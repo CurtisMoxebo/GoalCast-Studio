@@ -213,6 +213,8 @@ export class MobileApiService {
     awayTeam: string;
     homeTeamLogo?: string;
     awayTeamLogo?: string;
+    homeTeamColor?: string;
+    awayTeamColor?: string;
     competition: string;
     competitionLogo?: string;
     targetDate?: string;

@@ -318,6 +318,25 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     }
   }
 
+  private hexToRgbTriplet(hex: string, fallback: string): string {
+    const cleaned = (hex || '').replace(/^#/, '').trim();
+    if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+      const r = parseInt(cleaned.slice(0, 2), 16);
+      const g = parseInt(cleaned.slice(2, 4), 16);
+      const b = parseInt(cleaned.slice(4, 6), 16);
+      return `${r}, ${g}, ${b}`;
+    }
+    return fallback;
+  }
+
+  private resolveTeamColor(hex?: string, fallback = '#38bdf8'): string {
+    const cleaned = (hex || '').replace(/^#/, '').trim();
+    if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+      return `#${cleaned.toLowerCase()}`;
+    }
+    return fallback;
+  }
+
   private drawFrame(
     ctx: SKRSContext2D,
     bgCanvas: any,
@@ -330,6 +349,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       goalNetDepth: number;
       homeTeam: string;
       awayTeam: string;
+      homeColor: string;
+      awayColor: string;
       competition: string;
       gameDateLabel: string;
       homeImg: CanvasImage | null;
@@ -660,8 +681,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.restore();
     };
 
-    drawTrail(frame.homeBall.trail, '56, 189, 248');
-    drawTrail(frame.awayBall.trail, '250, 204, 21');
+    drawTrail(frame.homeBall.trail, this.hexToRgbTriplet(params.homeColor, '56, 189, 248'));
+    drawTrail(frame.awayBall.trail, this.hexToRgbTriplet(params.awayColor, '250, 204, 21'));
 
     // 6. Impact & Goal Spark Particles
     ctx.save();
@@ -710,8 +731,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.restore();
     };
 
-    drawBall(frame.homeBall, params.homeImg, params.homeTeam, '#38bdf8', '#0284c7');
-    drawBall(frame.awayBall, params.awayImg, params.awayTeam, '#facc15', '#dc2626');
+    drawBall(frame.homeBall, params.homeImg, params.homeTeam, params.homeColor, params.homeColor);
+    drawBall(frame.awayBall, params.awayImg, params.awayTeam, params.awayColor, params.awayColor);
 
     // 8. Goal Celebration Banner, Half-Time Banner, OR Full-Time Winner Banner
     // Positioned halfway between the teams section (hudY + 68) and the top of the arena ring
@@ -824,6 +845,9 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     const fps = 30;
     const durationSeconds = input.durationSeconds ?? 60;
 
+    const homeColor = this.resolveTeamColor(input.homeTeamColor, '#38bdf8');
+    const awayColor = this.resolveTeamColor(input.awayTeamColor, '#facc15');
+
     // 1. Run 2D Physics Simulation
     notify(12, `Simulating ${input.homeTeam} vs ${input.awayTeam}`);
     const sim = runMatchPhysicsSimulation({
@@ -831,7 +855,9 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       height,
       fps,
       durationSeconds,
-      seed: input.seed
+      seed: input.seed,
+      homeTeamColor: homeColor,
+      awayTeamColor: awayColor
     });
 
     // 2. Load Team & Competition Crests + Synthesize Audio Track
@@ -915,6 +941,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
               goalNetDepth: sim.goalNetDepth,
               homeTeam: input.homeTeam,
               awayTeam: input.awayTeam,
+              homeColor,
+              awayColor,
               competition: input.competition,
               gameDateLabel,
               homeImg,

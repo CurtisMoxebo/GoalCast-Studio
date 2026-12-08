@@ -2,8 +2,10 @@ export interface UpcomingGame {
   id: string;
   homeTeam: string;
   homeTeamLogo?: string;
+  homeTeamColor?: string;
   awayTeam: string;
   awayTeamLogo?: string;
+  awayTeamColor?: string;
   competition: string;
   competitionLogo?: string;
   kickoffTime: string;

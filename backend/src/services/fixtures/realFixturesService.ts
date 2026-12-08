@@ -120,12 +120,37 @@ export class RealFixturesService {
             awayComp.team?.logos?.[0]?.href ||
             `https://images.fotmob.com/image_resources/logo/teamlogo/${awayComp.id || 'team'}.png`;
 
+          const formatHexColor = (raw?: string, alt?: string): string | undefined => {
+            const pick = (val?: string) => {
+              if (!val || typeof val !== 'string') return undefined;
+              const cleaned = val.replace(/^#/, '').trim();
+              if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return undefined;
+              return `#${cleaned.toLowerCase()}`;
+            };
+            const primary = pick(raw);
+            const secondary = pick(alt);
+            // Avoid near-black primary colors if a brighter alternate exists
+            if (primary && primary !== '#000000' && primary !== '#010101') return primary;
+            return secondary || primary;
+          };
+
+          const homeTeamColor = formatHexColor(
+            homeComp.team?.color,
+            homeComp.team?.alternateColor
+          );
+          const awayTeamColor = formatHexColor(
+            awayComp.team?.color,
+            awayComp.team?.alternateColor
+          );
+
           matches.push({
             id: `espn_${ev.id || `${targetDate}_${homeTeam}_${awayTeam}`.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`,
             homeTeam,
             homeTeamLogo,
+            homeTeamColor,
             awayTeam,
             awayTeamLogo,
+            awayTeamColor,
             competition: compName,
             competitionLogo: compLogo,
             kickoffTime: ev.date || `${targetDate}T15:00:00Z`,
