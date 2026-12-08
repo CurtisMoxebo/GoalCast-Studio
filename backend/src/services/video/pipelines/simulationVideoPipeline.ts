@@ -811,9 +811,9 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.font = '900 42px Arial, sans-serif';
       ctx.fillText(winnerText, width / 2, bannerMidY);
 
-      // Prominent centered white card with black text in the middle of the screen
-      const cardW = 580;
-      const cardH = 150;
+      // Prominent centered white card with bold black text in the middle of the screen
+      const cardW = 640;
+      const cardH = 180;
       const cardX = (width - cardW) / 2;
       const cardY = arenaCenter.y - cardH / 2;
 
@@ -821,14 +821,14 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       ctx.shadowBlur = 24;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, cardH, 26);
+      ctx.roundRect(cardX, cardY, cardW, cardH, 28);
       ctx.fill();
 
       ctx.shadowBlur = 0;
       ctx.fillStyle = '#000000';
-      ctx.font = '900 36px Arial, sans-serif';
-      ctx.fillText('WHICH GAME SHOULD WE', width / 2, arenaCenter.y - 22);
-      ctx.fillText('DO NEXT?', width / 2, arenaCenter.y + 26);
+      ctx.font = '900 44px Arial, sans-serif';
+      ctx.fillText('WHICH GAME SHOULD WE', width / 2, arenaCenter.y - 28);
+      ctx.fillText('DO NEXT?', width / 2, arenaCenter.y + 30);
       ctx.restore();
     }
 
