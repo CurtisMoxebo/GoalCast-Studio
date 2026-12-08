@@ -62,6 +62,7 @@ export interface SimulationResult {
   durationSeconds: number;
   arenaCenter: Vec2;
   arenaRadius: number;
+  goalNetDepth: number;
   homeScore: number;
   awayScore: number;
   frames: SimulationFrameSnapshot[];
@@ -88,13 +89,6 @@ function createMulberry32(seed: number): () => number {
   };
 }
 
-function normalizeAngleDiff(a: number, b: number): number {
-  let diff = a - b;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  return diff;
-}
-
 /**
  * Pure 2D physics simulation engine for the Neon Football Simulator video.
  * Simulates two team-crest balls bouncing inside a circular neon arena with a
@@ -115,7 +109,9 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
   const arenaCenter: Vec2 = { x: width / 2, y: Math.round(height * 0.485) };
   const arenaRadius = Math.round(width * 0.382); // ~275px on 720w
   const ballRadius = Math.round(width * 0.056); // ~40px on 720w
-  const goalHalfAngle = 0.23; // ~26.4 deg goal mouth
+  const goalHalfAngle = 0.25; // ~28.6 deg goal mouth (~138px wide — fits 80px ball cleanly)
+  const goalHalfWidth = arenaRadius * goalHalfAngle;
+  const goalNetDepth = Math.round(ballRadius * 2.35); // ~94px deep so entire ball fits inside net
 
   const gravity = 760;
   const minSpeed = 330;
@@ -347,34 +343,67 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
             }
           }
 
-          // 3. Arena ring wall collisions & rotating goal detection
+          // 3. Arena ring wall collisions, goalpost bounces & full-ball-over-the-line goal detection
+          const cosG = Math.cos(goalAngle);
+          const sinG = Math.sin(goalAngle);
+
           for (const b of balls) {
             const rx = b.x - arenaCenter.x;
             const ry = b.y - arenaCenter.y;
             const distFromCenter = Math.hypot(rx, ry);
             const maxDist = arenaRadius - b.radius;
 
-            if (distFromCenter >= maxDist) {
-              const ballAngle = Math.atan2(ry, rx);
-              const angleDiff = Math.abs(normalizeAngleDiff(ballAngle, goalAngle));
-              const radialOutwardSpeed =
-                distFromCenter > 0 ? (b.vx * rx + b.vy * ry) / distFromCenter : 0;
+            // Transform ball position into rotating goal's local coordinates:
+            // lx > arenaRadius means past the goal line into the net; ly is lateral offset from goal center
+            const lx = rx * cosG + ry * sinG;
+            const ly = -rx * sinG + ry * cosG;
 
-              // Check if ball enters the rotating goal net opening!
-              if (angleDiff <= goalHalfAngle * 0.88 && radialOutwardSpeed > 40) {
+            const isAlignedWithGoalMouth =
+              lx > arenaRadius - b.radius * 1.15 &&
+              Math.abs(ly) <= goalHalfWidth - b.radius * 0.85;
+
+            if (isAlignedWithGoalMouth) {
+              // Keep ball within the side nets as it travels into the goal
+              const maxSideLy = goalHalfWidth - b.radius;
+              if (Math.abs(ly) > maxSideLy && lx > arenaRadius - b.radius * 0.4) {
+                const clampedLy = Math.sign(ly) * maxSideLy;
+                const newRx = lx * cosG - clampedLy * sinG;
+                const newRy = lx * sinG + clampedLy * cosG;
+                b.x = arenaCenter.x + newRx;
+                b.y = arenaCenter.y + newRy;
+
+                // Reflect lateral velocity off the side net
+                const vLx = b.vx * cosG + b.vy * sinG;
+                const vLy = -b.vx * sinG + b.vy * cosG;
+                const nextVLy = -vLy * 0.5;
+                b.vx = vLx * cosG - nextVLy * sinG;
+                b.vy = vLx * sinG + nextVLy * cosG;
+              }
+
+              // GOAL only when the ENTIRE ball has crossed completely inside the goal post!
+              // Goal line is at lx = arenaRadius; whole ball is inside when lx >= arenaRadius + b.radius
+              if (lx >= arenaRadius + b.radius * 0.98) {
+                // Clamp cleanly inside the back of the net
+                const finalLx = Math.min(lx, arenaRadius + goalNetDepth - b.radius);
+                const finalLy = Math.max(-maxSideLy, Math.min(maxSideLy, ly));
+                b.x = arenaCenter.x + (finalLx * cosG - finalLy * sinG);
+                b.y = arenaCenter.y + (finalLx * sinG + finalLy * cosG);
+                b.vx = 0;
+                b.vy = 0;
+
                 if (b.team === 'home') homeScore++;
                 else awayScore++;
 
-                const goalX = arenaCenter.x + Math.cos(goalAngle) * arenaRadius;
-                const goalY = arenaCenter.y + Math.sin(goalAngle) * arenaRadius;
+                const goalX = arenaCenter.x + Math.cos(goalAngle) * (arenaRadius + b.radius);
+                const goalY = arenaCenter.y + Math.sin(goalAngle) * (arenaRadius + b.radius);
                 const burstColors =
                   b.team === 'home'
                     ? ['#38bdf8', '#22c55e', '#facc15', '#ffffff']
                     : ['#f43f5e', '#facc15', '#c084fc', '#ffffff'];
 
-                spawnSparks(goalX, goalY, 42, burstColors, 1.55);
+                spawnSparks(goalX, goalY, 44, burstColors, 1.55);
                 ringPulse = 1.0;
-                goalPauseRemaining = 0.75;
+                goalPauseRemaining = 0.85;
                 goalCelebration = {
                   team: b.team,
                   minute: Math.max(1, matchMinute),
@@ -394,7 +423,12 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
                 break;
               }
 
-              // Otherwise, crisp elastic bounce off the neon ring wall
+              // Ball is partially inside the goal mouth — let it keep moving until fully in or bounced out
+              continue;
+            }
+
+            // Not aligned inside goal mouth -> bounce off circular arena ring or goalposts
+            if (distFromCenter >= maxDist) {
               const nx = rx / (distFromCenter || 1);
               const ny = ry / (distFromCenter || 1);
               b.x = arenaCenter.x + nx * maxDist;
@@ -491,6 +525,7 @@ export function runMatchPhysicsSimulation(options: SimulationOptions = {}): Simu
     durationSeconds,
     arenaCenter,
     arenaRadius,
+    goalNetDepth,
     homeScore,
     awayScore,
     frames,

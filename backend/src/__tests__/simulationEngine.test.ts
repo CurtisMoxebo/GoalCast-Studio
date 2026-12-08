@@ -20,8 +20,8 @@ test('MatchPhysicsEngine: simulates deterministic 2D match with balls inside are
   assert.ok(sim.audioEvents.some((e) => e.type === 'fulltime'));
   assert.ok(sim.audioEvents.some((e) => e.type === 'bounce'));
 
-  // Every ball stays inside the arena (or just entering the goal net mouth on a goal frame)
-  const maxAllowed = sim.arenaRadius;
+  // Every ball stays inside the arena or inside the goal net pocket
+  const maxAllowed = sim.arenaRadius + sim.goalNetDepth;
   for (const frame of sim.frames) {
     const dh = Math.hypot(
       frame.homeBall.x - sim.arenaCenter.x,

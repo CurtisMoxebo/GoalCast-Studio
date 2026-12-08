@@ -279,6 +279,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
       height: number;
       arenaCenter: { x: number; y: number };
       arenaRadius: number;
+      goalNetDepth: number;
       homeTeam: string;
       awayTeam: string;
       competition: string;
@@ -424,8 +425,8 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
     ctx.rotate(frame.goalAngle);
 
     const netWidth = Math.round(arenaRadius * frame.goalHalfAngle * 2.05);
-    const netDepth = 58;
-    const netX = arenaRadius - 6;
+    const netDepth = params.goalNetDepth;
+    const netX = arenaRadius - 4;
     const netY = -netWidth / 2;
 
     // Net interior semi-transparent dark backdrop
@@ -689,6 +690,7 @@ export class SimulationVideoPipeline implements IVideoPipeline<SimulationVideoRe
               height,
               arenaCenter: sim.arenaCenter,
               arenaRadius: sim.arenaRadius,
+              goalNetDepth: sim.goalNetDepth,
               homeTeam: input.homeTeam,
               awayTeam: input.awayTeam,
               competition: input.competition,
