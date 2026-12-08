@@ -545,4 +545,98 @@ router.post('/correct-score', async (req: Request, res: Response): Promise<void>
   }
 });
 
+/**
+ * POST /api/video/simulate
+ * Generates a Neon Football Physics Simulator video for a single match.
+ * Intentionally NOT saved to History / DB.
+ * Pass `sync: true` to await completion and receive the ready downloadUrl immediately.
+ */
+router.post('/simulate', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const {
+      homeTeam,
+      awayTeam,
+      homeTeamLogo,
+      awayTeamLogo,
+      competition = 'Football',
+      durationSeconds,
+      thumbnailTimestamp,
+      seed,
+      sync = false
+    } = req.body || {};
+
+    const jobId = `sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const parsedDuration =
+      durationSeconds !== undefined ? Number(durationSeconds) : 45;
+    const safeDuration = Number.isFinite(parsedDuration)
+      ? Math.max(15, Math.min(90, Math.round(parsedDuration)))
+      : 45;
+
+    const renderRequest = {
+      type: 'SIMULATION' as const,
+      jobId,
+      targetDate: new Date().toISOString().split('T')[0],
+      homeTeam: typeof homeTeam === 'string' ? homeTeam.trim() : '',
+      awayTeam: typeof awayTeam === 'string' ? awayTeam.trim() : '',
+      homeTeamLogo: typeof homeTeamLogo === 'string' ? homeTeamLogo : undefined,
+      awayTeamLogo: typeof awayTeamLogo === 'string' ? awayTeamLogo : undefined,
+      competition: typeof competition === 'string' && competition.trim() ? competition.trim() : 'Football',
+      durationSeconds: safeDuration,
+      thumbnailTimestamp:
+        thumbnailTimestamp !== undefined ? parseFloat(thumbnailTimestamp) : undefined,
+      seed: seed !== undefined && Number.isFinite(Number(seed)) ? Number(seed) : undefined,
+      onProgress: (pct: number, msg: string) => {
+        videoJobManager.updateProgress(jobId, pct, msg);
+      }
+    };
+
+    videoPipelineRegistry.validate(renderRequest);
+    videoJobManager.createJob(jobId);
+
+    if (sync === true || sync === 'true') {
+      const result = await videoPipelineRegistry.render(renderRequest);
+      videoJobManager.completeJob(jobId, result);
+      res.json({
+        success: true,
+        jobId,
+        videoType: 'SIMULATION',
+        status: 'COMPLETED',
+        durationSeconds: result.durationSeconds,
+        downloadUrl: `/api/video/download/${jobId}`,
+        ...(result.thumbnailPath ? { thumbnailUrl: `/api/video/thumbnail/${jobId}` } : {})
+      });
+      return;
+    }
+
+    (async () => {
+      try {
+        const result = await videoPipelineRegistry.render(renderRequest);
+        videoJobManager.completeJob(jobId, result);
+      } catch (err: any) {
+        console.error('[VideoSimulateRoute] Simulation render failed:', err);
+        videoJobManager.failJob(jobId, err?.message || 'Simulation rendering error');
+      }
+    })();
+
+    res.json({
+      success: true,
+      jobId,
+      videoType: 'SIMULATION',
+      status: 'PREVIEW',
+      progressUrl: `/api/video/progress/${jobId}`,
+      downloadUrl: `/api/video/download/${jobId}`
+    });
+  } catch (error: any) {
+    if (error instanceof VideoValidationError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    console.error('[VideoSimulateRoute] Error initiating simulation video:', error);
+    res.status(500).json({
+      error: 'Failed to generate match simulation video',
+      details: error?.message || 'Internal error'
+    });
+  }
+});
+
 export default router;
