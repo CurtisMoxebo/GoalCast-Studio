@@ -103,7 +103,7 @@ interface PreviewModalProps {
   visible: boolean;
   jobId: string | null;
   groupId: string | null;
-  videoType?: 'PREDICTION' | 'RECAP' | 'CORRECT_SCORE';
+  videoType?: 'PREDICTION' | 'RECAP' | 'CORRECT_SCORE' | 'SIMULATION';
   description: string;
   thumbnailTimestamp: number;
   scheduledPostTime?: string;
@@ -252,7 +252,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           onPress: async () => {
             try {
               setIsProcessingAction(true);
-              if (groupId && videoType !== 'RECAP') {
+              if (groupId && videoType !== 'RECAP' && videoType !== 'SIMULATION') {
                 await mobileApi.updatePredictionStatus(groupId, 'CANCELLED');
               }
               if (localVideoUri) {
@@ -279,7 +279,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const handleAcceptPress = async () => {
     try {
       setIsProcessingAction(true);
-      if (groupId && videoType !== 'RECAP') {
+      if (groupId && videoType !== 'RECAP' && videoType !== 'SIMULATION') {
         await mobileApi.updatePredictionStatus(groupId, 'ACCEPTED');
         sessionStore.invalidateHistory();
       }
@@ -316,7 +316,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           ? `goalcast_recap_${groupId || jobId || Date.now()}.mp4`
           : videoType === 'CORRECT_SCORE'
             ? `goalcast_cs_${groupId || jobId || Date.now()}.mp4`
-            : `goalcast_${groupId || jobId || Date.now()}.mp4`;
+            : videoType === 'SIMULATION'
+              ? `goalcast_sim_${jobId || Date.now()}.mp4`
+              : `goalcast_${groupId || jobId || Date.now()}.mp4`;
       await saveMediaToDevice({
         sourceUri: localVideoUri,
         filename,
