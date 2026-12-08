@@ -33,7 +33,8 @@ import {
   formatNavDisplayDate,
   getNextDayString,
   getPreviousDayString,
-  canGoBackDate
+  canGoBackDate,
+  buildSimulationDefaultDescription
 } from '../utils/dateUtils';
 import { filterGamesBySearchQuery, groupGamesByCompetition } from '../utils/gameUtils';
 import { triggerHaptic } from '../utils/haptics';
@@ -46,9 +47,11 @@ import { PreviewModal } from '../components/PreviewModal';
 export const GamesScreen: React.FC = () => {
   const userTimezone = getUserTimezone();
 
-  // Home Hub mode: choose between Normal Predictions and Correct Score Predictions
-  const [homeMode, setHomeMode] = useState<'HUB' | 'NORMAL' | 'CORRECT_SCORE'>('HUB');
+  // Home Hub mode: choose between Normal Predictions, Correct Score, and Match Simulator
+  const [homeMode, setHomeMode] = useState<'HUB' | 'NORMAL' | 'CORRECT_SCORE' | 'SIMULATION'>('HUB');
   const isCorrectScoreMode = homeMode === 'CORRECT_SCORE';
+  const isSimulationMode = homeMode === 'SIMULATION';
+  const [isStartingSimulation, setIsStartingSimulation] = useState(false);
 
   // Correct Score mode state (separate from Normal Predictions draft)
   const [csScores, setCsScores] = useState<
@@ -621,6 +624,37 @@ export const GamesScreen: React.FC = () => {
     setActiveGameForPicker(null);
   };
 
+  const handleSimulateGame = async (game: UpcomingGame) => {
+    if (isStartingSimulation) return;
+    triggerHaptic();
+    setIsStartingSimulation(true);
+    try {
+      const res = await mobileApi.generateSimulationVideo({
+        homeTeam: game.homeTeam,
+        awayTeam: game.awayTeam,
+        homeTeamLogo: game.homeTeamLogo,
+        awayTeamLogo: game.awayTeamLogo,
+        competition: game.competition || 'Football',
+        targetDate: extractDateOnly(game.kickoffTime) || selectedDate,
+        kickoffTime: game.kickoffTime,
+        durationSeconds: 60
+      });
+
+      setPreviewJobId(res.jobId);
+      setPreviewGroupId(null);
+      setPreviewDescription(
+        buildSimulationDefaultDescription(game.homeTeam, game.awayTeam, game.competition)
+      );
+      setPreviewThumbTime(30);
+      setPreviewScheduledTime(undefined);
+      setIsPreviewModalVisible(true);
+    } catch (err: any) {
+      Alert.alert('Simulation Error', err?.message || 'Could not start match simulation.');
+    } finally {
+      setIsStartingSimulation(false);
+    }
+  };
+
   const handleNextToWizard = () => {
     if (activePredictedGameIds.length === 0) {
       Alert.alert(
@@ -791,15 +825,37 @@ export const GamesScreen: React.FC = () => {
           <View style={styles.hubOptionBody}>
             <View style={styles.hubOptionTitleRow}>
               <Text style={styles.hubOptionTitle}>Correct Score Predictions</Text>
-              <View style={styles.hubNewBadge}>
-                <Text style={styles.hubNewBadgeText}>NEW</Text>
-              </View>
             </View>
             <Text style={styles.hubOptionDesc}>
               Predict exact final scorelines with quick score pickers or AI exact-score picks
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={22} color="#fbbf24" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.hubOptionCard, styles.hubOptionCardNeon]}
+          onPress={() => {
+            triggerHaptic();
+            setHomeMode('SIMULATION');
+          }}
+          activeOpacity={0.82}
+        >
+          <View style={[styles.hubIconCircle, styles.hubIconSimulation]}>
+            <Ionicons name="flash-outline" size={28} color="#c084fc" />
+          </View>
+          <View style={styles.hubOptionBody}>
+            <View style={styles.hubOptionTitleRow}>
+              <Text style={styles.hubOptionTitle}>Match Simulator</Text>
+              <View style={[styles.hubNewBadge, styles.hubNeonBadge]}>
+                <Text style={[styles.hubNewBadgeText, styles.hubNeonBadgeText]}>NEW</Text>
+              </View>
+            </View>
+            <Text style={styles.hubOptionDesc}>
+              Pick a game to simulate a 60s neon physics match video (not saved in history)
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={22} color="#c084fc" />
         </TouchableOpacity>
       </ScrollView>
     );
@@ -864,8 +920,15 @@ export const GamesScreen: React.FC = () => {
           <Ionicons name="arrow-back" size={20} color={THEME.colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.modeHeaderTitle}>
-          {isCorrectScoreMode ? 'Correct Score Predictions' : 'Normal Predictions'}
+          {isSimulationMode
+            ? 'Match Simulator'
+            : isCorrectScoreMode
+              ? 'Correct Score Predictions'
+              : 'Normal Predictions'}
         </Text>
+        {isSimulationMode && (
+          <Text style={styles.modeHeaderHint}>Tap a match to simulate</Text>
+        )}
       </View>
 
       {/* Search Bar: Placed at the top */}
@@ -1173,20 +1236,20 @@ export const GamesScreen: React.FC = () => {
           renderItem={({ item }) => (
             <CompetitionCard
               section={item}
-              gameSelections={activeSelectionsMap}
-              selectedGameIdsForAi={selectedGameIdsForAi}
-              selectionModeEnabled={isSelectionMode}
-              onToggleSelectForAi={handleToggleSelectForAi}
-              onLongPressGame={handleLongPressGame}
-              onOpenPicker={setActiveGameForPicker}
-              onRemoveSelection={handleRemoveSelection}
+              gameSelections={isSimulationMode ? {} : activeSelectionsMap}
+              selectedGameIdsForAi={isSimulationMode ? [] : selectedGameIdsForAi}
+              selectionModeEnabled={isSimulationMode ? false : isSelectionMode}
+              onToggleSelectForAi={isSimulationMode ? () => {} : handleToggleSelectForAi}
+              onLongPressGame={isSimulationMode ? () => {} : handleLongPressGame}
+              onOpenPicker={isSimulationMode ? handleSimulateGame : setActiveGameForPicker}
+              onRemoveSelection={isSimulationMode ? () => {} : handleRemoveSelection}
             />
           )}
         />
       )}
 
-      {/* Bottom Sticky Action: Next to Video Settings */}
-      {activePredictedGameIds.length > 0 && (
+      {/* Bottom Sticky Action: Next to Video Settings (hidden in Simulation mode) */}
+      {!isSimulationMode && activePredictedGameIds.length > 0 && (
         <View style={styles.bottomBar}>
           <View>
             <Text style={styles.bottomBarCount}>
@@ -1223,6 +1286,24 @@ export const GamesScreen: React.FC = () => {
           onClose={() => setActiveGameForPicker(null)}
           onConfirm={handleConfirmModalSelections}
           onReasonChange={handleModalReasonChange}
+        />
+      )}
+
+      {/* Simulation Video Preview Modal (direct from games list, not saved in history) */}
+      {isSimulationMode && (
+        <PreviewModal
+          visible={isPreviewModalVisible}
+          jobId={previewJobId}
+          groupId={null}
+          videoType="SIMULATION"
+          description={previewDescription}
+          thumbnailTimestamp={previewThumbTime}
+          scheduledPostTime={previewScheduledTime}
+          onModify={() => setIsPreviewModalVisible(false)}
+          onCancelled={() => setIsPreviewModalVisible(false)}
+          onAccepted={() => {
+            // Keep modal open for downloading, sharing, or social publishing
+          }}
         />
       )}
 
@@ -1745,6 +1826,9 @@ const styles = StyleSheet.create({
   hubOptionCardGold: {
     borderColor: 'rgba(251, 191, 36, 0.45)'
   },
+  hubOptionCardNeon: {
+    borderColor: 'rgba(192, 132, 252, 0.5)'
+  },
   hubIconCircle: {
     width: 54,
     height: 54,
@@ -1761,6 +1845,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(251, 191, 36, 0.14)',
     borderWidth: 1,
     borderColor: 'rgba(251, 191, 36, 0.35)'
+  },
+  hubIconSimulation: {
+    backgroundColor: 'rgba(192, 132, 252, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(192, 132, 252, 0.4)'
   },
   hubOptionBody: {
     flex: 1
@@ -1796,6 +1885,13 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 0.6
   },
+  hubNeonBadge: {
+    backgroundColor: 'rgba(192, 132, 252, 0.2)',
+    borderColor: '#c084fc'
+  },
+  hubNeonBadgeText: {
+    color: '#d8b4fe'
+  },
   modeHeaderBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1815,6 +1911,12 @@ const styles = StyleSheet.create({
   modeHeaderTitle: {
     color: THEME.colors.textPrimary,
     fontSize: 16,
-    fontWeight: '800'
+    fontWeight: '800',
+    flex: 1
+  },
+  modeHeaderHint: {
+    color: '#c084fc',
+    fontSize: 11.5,
+    fontWeight: '700'
   }
 });
