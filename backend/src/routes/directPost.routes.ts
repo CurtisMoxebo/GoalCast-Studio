@@ -7,8 +7,8 @@ import { DirectMediaType, DirectPostResult } from '../services/directPost/types'
 
 const router = Router();
 
-const ALLOWED_PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
-const ALLOWED_VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.webm']);
+const ALLOWED_PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+const ALLOWED_VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.3gp']);
 
 function getDirectPostUploadsDir(): string {
   const dir = path.join(os.tmpdir(), 'goalcast_render', 'direct_post_uploads');
@@ -24,7 +24,7 @@ function getDirectPostUploadsDir(): string {
  */
 router.get('/platforms', (_req: Request, res: Response): void => {
   res.json({
-    enabledMediaTypes: ['text', 'photo'] as DirectMediaType[], // 'video' will be enabled here later
+    enabledMediaTypes: ['text', 'photo', 'video'] as DirectMediaType[],
     platforms: directPostRegistry.getPlatformMetadata()
   });
 });
@@ -42,11 +42,6 @@ router.post('/upload', (req: Request, res: Response): void => {
     return;
   }
 
-  if (mediaType === 'video') {
-    res.status(400).json({ error: 'Video direct posting is coming soon. Please upload a photo for now.' });
-    return;
-  }
-
   const rawExt = path.extname(path.basename(rawFilename)).toLowerCase();
   const ext =
     mediaType === 'photo'
@@ -56,7 +51,7 @@ router.post('/upload', (req: Request, res: Response): void => {
   const token = `direct_${mediaType}_${Date.now()}_${Math.random().toString(36).substring(2, 8)}${ext}`;
   const destPath = path.join(getDirectPostUploadsDir(), token);
 
-  const MAX_BYTES = 50 * 1024 * 1024; // 50 MB cap for photos (expandable for video)
+  const MAX_BYTES = 100 * 1024 * 1024; // 100 MB cap for photos & videos
   let receivedBytes = 0;
   let aborted = false;
 
@@ -70,7 +65,7 @@ router.post('/upload', (req: Request, res: Response): void => {
       try {
         if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
       } catch {}
-      res.status(413).json({ error: 'Uploaded file exceeds 50 MB limit.' });
+      res.status(413).json({ error: 'Uploaded file exceeds 100 MB limit.' });
       req.destroy();
     }
   });

@@ -39,10 +39,12 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
     if (mediaType === 'video') {
       if (ext === '.mov') return 'video/quicktime';
       if (ext === '.webm') return 'video/webm';
+      if (ext === '.3gp') return 'video/3gpp';
       return 'video/mp4';
     }
     if (ext === '.png') return 'image/png';
     if (ext === '.webp') return 'image/webp';
+    if (ext === '.gif') return 'image/gif';
     return 'image/jpeg';
   }
 
