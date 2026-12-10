@@ -38,11 +38,26 @@ import { triggerHaptic } from '../utils/haptics';
 const { width } = Dimensions.get('window');
 
 // Separate player component to handle expo-video hook lifecycle cleanly
-const HistoryVideoPlayer: React.FC<{ videoUri: string }> = ({ videoUri }) => {
+const HistoryVideoPlayer: React.FC<{ videoUri: string; paused?: boolean }> = ({
+  videoUri,
+  paused = false
+}) => {
   const player = useVideoPlayer(videoUri, (p) => {
     p.loop = true;
     p.play();
   });
+
+  useEffect(() => {
+    try {
+      if (paused) {
+        player.pause();
+      } else {
+        player.play();
+      }
+    } catch {
+      // Ignore native player state transitions during unmount/modal switches
+    }
+  }, [paused, player]);
 
   return (
     <View style={styles.videoPlayerContainer}>
@@ -51,6 +66,7 @@ const HistoryVideoPlayer: React.FC<{ videoUri: string }> = ({ videoUri }) => {
         style={styles.modalVideo}
         nativeControls={true}
         contentFit="contain"
+        surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
       />
     </View>
   );
@@ -1357,7 +1373,7 @@ export const HistoryScreen: React.FC = () => {
             </View>
           </View>
 
-          {activeVideoUri && <HistoryVideoPlayer videoUri={activeVideoUri} />}
+          {activeVideoUri && <HistoryVideoPlayer videoUri={activeVideoUri} paused={isSharing} />}
         </View>
       </Modal>
 

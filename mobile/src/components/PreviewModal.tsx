@@ -81,11 +81,26 @@ export const AVAILABLE_SOCIAL_PLATFORMS: SocialPlatformConfig[] = [
   }
 ];
 
-const VideoPlayerComponent: React.FC<{ videoUri: string }> = ({ videoUri }) => {
+const VideoPlayerComponent: React.FC<{ videoUri: string; paused?: boolean }> = ({
+  videoUri,
+  paused = false
+}) => {
   const player = useVideoPlayer(videoUri, (p) => {
     p.loop = true;
     p.play();
   });
+
+  useEffect(() => {
+    try {
+      if (paused) {
+        player.pause();
+      } else {
+        player.play();
+      }
+    } catch {
+      // Ignore native player state transitions during unmount/modal switches
+    }
+  }, [paused, player]);
 
   return (
     <View style={styles.videoPlayerWrapper}>
@@ -94,6 +109,7 @@ const VideoPlayerComponent: React.FC<{ videoUri: string }> = ({ videoUri }) => {
         style={styles.videoPlayer}
         nativeControls={true}
         contentFit="contain"
+        surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
       />
     </View>
   );
@@ -132,6 +148,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const [progressMessage, setProgressMessage] = useState('Initiating video rendering...');
   const [isDownloadingVideo, setIsDownloadingVideo] = useState(false);
   const [isSavingToGallery, setIsSavingToGallery] = useState(false);
+  const [isSharingVideo, setIsSharingVideo] = useState(false);
   const [isRendering, setIsRendering] = useState(true);
   const [localVideoUri, setLocalVideoUri] = useState<string | null>(null);
   const [isAccepted, setIsAccepted] = useState(false);
@@ -294,8 +311,11 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 
   // General Share Handler (Native Share Sheet with video & description)
   const handleGeneralShare = async () => {
-    if (!localVideoUri) return;
+    if (!localVideoUri || isSharingVideo) return;
     try {
+      setIsSharingVideo(true);
+      // Pause video playback and allow native surface/UI thread to settle before opening the OS share sheet
+      await new Promise((resolve) => setTimeout(resolve, 120));
       await sharePredictionVideo({
         videoUri: localVideoUri,
         description,
@@ -303,6 +323,8 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
       });
     } catch (err: any) {
       console.warn('[PreviewModal] Error sharing video:', err);
+    } finally {
+      setIsSharingVideo(false);
     }
   };
 
@@ -543,9 +565,14 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
               <TouchableOpacity
                 style={styles.headerIconBtn}
                 onPress={handleGeneralShare}
+                disabled={isSharingVideo}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Ionicons name="share-social-outline" size={24} color={THEME.colors.primary} />
+                {isSharingVideo ? (
+                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                ) : (
+                  <Ionicons name="share-social-outline" size={24} color={THEME.colors.primary} />
+                )}
               </TouchableOpacity>
             </View>
           ) : (
@@ -674,7 +701,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
         ) : localVideoUri ? (
           <View style={styles.playerContainer}>
             {/* Video Player */}
-            <VideoPlayerComponent videoUri={localVideoUri} />
+            <VideoPlayerComponent videoUri={localVideoUri} paused={isSharingVideo} />
 
             {/* Post-Accept View: Single Master Action Button */}
             {isAccepted ? (

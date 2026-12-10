@@ -487,13 +487,38 @@ export async function shareToSocialMedia(
   }
 }
 
+let isShareSheetOpen = false;
+
+/**
+ * Produces a clean, single-line dialog title safe for Android Intent.createChooser
+ * and iOS UIActivityViewController (never passes multi-line captions/hashtags).
+ */
+export function buildSafeShareDialogTitle(fallback = 'Share GoalCast Video'): string {
+  const cleaned = String(fallback || 'Share GoalCast Video')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'Share GoalCast Video';
+  return cleaned.length > 60 ? `${cleaned.slice(0, 57)}...` : cleaned;
+}
+
 /**
  * Share video file with its description directly into the native share sheet
- * Attaches the local video file and sets the description as the share caption/title.
+ * Attaches the local video file and copies the description to clipboard so it can be pasted in any app.
  */
 export async function sharePredictionVideo(payload: SocialSharePayload): Promise<boolean> {
+  if (isShareSheetOpen) {
+    return false;
+  }
+
   const { videoUri, description, thumbnailTimestamp } = payload;
   const thumbStr = formatThumbnailTimestamp(thumbnailTimestamp);
+
+  if (!videoUri) {
+    return false;
+  }
+
+  isShareSheetOpen = true;
 
   // Automatically copy description to clipboard so it's always ready to paste in any app
   try {
@@ -506,52 +531,65 @@ export async function sharePredictionVideo(payload: SocialSharePayload): Promise
   }
 
   try {
-    const { Platform } = await import('react-native');
+    const normalizedUri =
+      videoUri.startsWith('file://') || videoUri.startsWith('http://') || videoUri.startsWith('https://')
+        ? videoUri
+        : `file://${videoUri}`;
 
-    // On iOS, React Native Share.share natively attaches both message (caption) and file URL
-    if (Platform.OS === 'ios') {
+    // Verify local file exists before invoking FileProvider / native share sheet
+    if (normalizedUri.startsWith('file://')) {
       try {
-        const { Share } = await import('react-native');
-        const res = await Share.share({
-          title: `GoalCast Prediction Reel (Cover: ${thumbStr})`,
-          message: description,
-          url: videoUri
-        });
-        if (res.action === Share.sharedAction) {
-          return true;
+        const FileSystem = await import('expo-file-system/legacy');
+        const info = await FileSystem.getInfoAsync(normalizedUri);
+        if (!info.exists) {
+          const { Alert } = await import('react-native');
+          Alert.alert('Video Unavailable', 'The local video file could not be found. Please re-render or download it again.');
+          return false;
         }
-      } catch (iosErr) {
-        console.warn('[SocialShare] iOS Share.share warning, falling back to expo-sharing:', iosErr);
+      } catch (fsErr) {
+        console.warn('[SocialShare] Could not verify local video file existence:', fsErr);
       }
     }
 
-    // On Android & cross-platform: expo-sharing creates the native FileProvider share chooser
+    // Use expo-sharing as the primary native share sheet on BOTH Android and iOS for local files.
+    // On Android it wraps the file in a FileProvider content:// URI; on iOS it resolves the topmost
+    // presented Modal view controller safely (avoiding React Native Share.share crashes inside Modals).
     const Sharing = await import('expo-sharing');
     const isAvailable = await Sharing.isAvailableAsync().catch(() => false);
 
-    if (isAvailable && videoUri.startsWith('file://')) {
-      await Sharing.shareAsync(videoUri, {
+    if (isAvailable && normalizedUri.startsWith('file://')) {
+      await Sharing.shareAsync(normalizedUri, {
         mimeType: 'video/mp4',
-        dialogTitle: description || `Share GoalCast Prediction Reel (Cover: ${thumbStr})`,
+        dialogTitle: buildSafeShareDialogTitle('Share GoalCast Video'),
         UTI: 'public.movie'
       });
       return true;
     }
 
-    // Fallback: React Native Share
+    // Fallback: React Native Share (for remote URLs or environments without expo-sharing)
     const { Share } = await import('react-native');
     await Share.share({
-      title: `GoalCast Prediction Reel (Cover: ${thumbStr})`,
-      message: description ? `${description}\n\n[Cover: ${thumbStr}]\n${videoUri}` : videoUri
+      title: `GoalCast Video (Cover: ${thumbStr})`,
+      message: description ? `${description}\n\n[Cover: ${thumbStr}]\n${normalizedUri}` : normalizedUri
     });
     return true;
   } catch (err: any) {
+    const message = String(err?.message || '');
+    // Ignore benign cancellation or concurrent-request errors without alarming the user
+    if (
+      message.toLowerCase().includes('cancel') ||
+      message.toLowerCase().includes('another share request')
+    ) {
+      return false;
+    }
     console.error('[SocialShare] Error sharing video:', err);
     try {
       const { Alert } = await import('react-native');
-      Alert.alert('Share Error', `Could not share video: ${err?.message}`);
+      Alert.alert('Share Error', `Could not share video: ${message || 'Unexpected error'}`);
     } catch {}
     return false;
+  } finally {
+    isShareSheetOpen = false;
   }
 }
 
@@ -565,19 +603,30 @@ export async function shareMultiplePredictionVideos(
   if (items.length === 1) {
     return sharePredictionVideo(items[0]);
   }
+  if (isShareSheetOpen) {
+    return false;
+  }
 
   const combinedDescription = items
     .map((item, i) => `[Reel ${i + 1}]: ${item.description}`)
     .join('\n\n');
 
+  isShareSheetOpen = true;
   try {
+    try {
+      const Clipboard = await import('expo-clipboard');
+      if (combinedDescription) {
+        await Clipboard.setStringAsync(combinedDescription);
+      }
+    } catch {}
+
     const Sharing = await import('expo-sharing');
     const isAvailable = await Sharing.isAvailableAsync().catch(() => false);
 
     if (isAvailable && items[0].videoUri.startsWith('file://')) {
       await Sharing.shareAsync(items[0].videoUri, {
         mimeType: 'video/mp4',
-        dialogTitle: combinedDescription,
+        dialogTitle: buildSafeShareDialogTitle(`Share GoalCast Videos (${items.length})`),
         UTI: 'public.movie'
       });
       return true;
@@ -592,5 +641,7 @@ export async function shareMultiplePredictionVideos(
   } catch (err: any) {
     console.error('[SocialShare] Error batch sharing videos:', err);
     return false;
+  } finally {
+    isShareSheetOpen = false;
   }
 }

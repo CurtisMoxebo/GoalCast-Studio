@@ -108,7 +108,8 @@ test('Mobile Score API: exposes updateGameScore, fetchAiGroupScores, generateRec
 
   const simDesc = buildSimulationDefaultDescription('Real Madrid', 'Barcelona', 'La Liga');
   assert.ok(simDesc.includes('Real Madrid vs Barcelona'));
-  assert.ok(simDesc.includes('#simulation'));
+  assert.ok(!simDesc.includes('#simulation'));
+  assert.ok(simDesc.includes('#RealMadrid #Barcelona'));
 
   assert.equal(areAllGameScoresSet([]), false);
   assert.equal(

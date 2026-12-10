@@ -6,7 +6,8 @@ import {
   buildFacebookShareExtras,
   buildInstagramShareExtras,
   buildTikTokShareExtras,
-  buildYouTubeShareExtras
+  buildYouTubeShareExtras,
+  buildSafeShareDialogTitle
 } from '../services/socialShare';
 import { MobileApiService } from '../services/api';
 import { sessionStore } from '../services/sessionStore';
@@ -58,6 +59,19 @@ test('Mobile Regression: formatThumbnailTimestamp formats seconds into MM:SS', (
   assert.equal(formatThumbnailTimestamp(65), '01:05');
   assert.equal(formatThumbnailTimestamp(undefined), DEFAULT_THUMBNAIL_TIME_STR);
   assert.equal(formatThumbnailTimestamp(DEFAULT_THUMBNAIL_TIMESTAMP), DEFAULT_THUMBNAIL_TIME_STR);
+});
+
+test('Mobile Regression: buildSafeShareDialogTitle produces single-line bounded title', () => {
+  assert.equal(buildSafeShareDialogTitle(), 'Share GoalCast Video');
+  assert.equal(buildSafeShareDialogTitle(''), 'Share GoalCast Video');
+  assert.equal(
+    buildSafeShareDialogTitle('Line 1\nLine 2\r\n   Line 3'),
+    'Line 1 Line 2 Line 3'
+  );
+  const longTitle = 'A'.repeat(100);
+  const result = buildSafeShareDialogTitle(longTitle);
+  assert.equal(result.length, 60);
+  assert.ok(result.endsWith('...'));
 });
 
 test('Mobile Thumbnail Frame Time: Slider supports 0 to 60 seconds with milestones [0, 15, 30, 45, 60]', () => {

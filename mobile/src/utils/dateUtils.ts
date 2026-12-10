@@ -236,6 +236,14 @@ export function buildCorrectScoreDefaultDescription(dateStr: string): string {
   return `Exact score predictions for ${formattedDate} 🎯⚽🔥\n#football #soccer #correctscore #predictions #fyp`;
 }
 
+function toTeamHashtag(teamName: string): string {
+  const cleaned = String(teamName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '');
+  return cleaned ? `#${cleaned}` : '';
+}
+
 /**
  * Builds the default social description for a single-match simulation video.
  */
@@ -245,5 +253,7 @@ export function buildSimulationDefaultDescription(
   competition?: string
 ): string {
   const leagueTag = competition ? ` (${competition})` : '';
-  return `${homeTeam} vs ${awayTeam}${leagueTag} • Match Simulation ⚽⚡\nWho wins this clash? Comment below!\n#football #soccer #simulation #fyp`;
+  const teamTags = [toTeamHashtag(homeTeam), toTeamHashtag(awayTeam)].filter(Boolean).join(' ');
+  const hashtags = ['#football', '#soccer', teamTags, '#fyp'].filter(Boolean).join(' ');
+  return `${homeTeam} vs ${awayTeam}${leagueTag} • Match Simulation ⚽⚡\nWho wins this clash? Comment below!\n${hashtags}`;
 }
