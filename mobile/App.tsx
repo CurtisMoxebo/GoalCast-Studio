@@ -11,6 +11,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { THEME } from './src/constants/theme';
+import { AmbientBackdrop, FloatingNavDock, NavDockItem } from './src/components/ui/FloodlightUI';
 import { GamesScreen } from './src/screens/GamesScreen';
 import { PostScreen } from './src/screens/PostScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
@@ -67,10 +68,38 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   }
 }
 
-type Tab = 'GAMES' | 'POST' | 'HISTORY' | 'SETTINGS';
+type Tab = 'GAMES' | 'HISTORY' | 'POST' | 'SETTINGS';
+
+const NAV_DOCK_ITEMS: NavDockItem<Tab>[] = [
+  {
+    id: 'GAMES',
+    icon: 'film-outline',
+    activeIcon: 'film',
+    accessibilityLabel: 'Create'
+  },
+  {
+    id: 'HISTORY',
+    icon: 'time-outline',
+    activeIcon: 'time',
+    accessibilityLabel: 'History'
+  },
+  {
+    id: 'POST',
+    icon: 'megaphone-outline',
+    activeIcon: 'megaphone',
+    accessibilityLabel: 'Broadcast'
+  },
+  {
+    id: 'SETTINGS',
+    icon: 'options-outline',
+    activeIcon: 'options',
+    accessibilityLabel: 'Settings'
+  }
+];
 
 function MainApp() {
   const [currentTab, setCurrentTab] = useState<Tab>('GAMES');
+  const [isNavDockHidden, setIsNavDockHidden] = useState(false);
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
     insets.top,
@@ -80,77 +109,36 @@ function MainApp() {
   return (
     <View style={[styles.container, { paddingTop: topInset }]}>
       <StatusBar style="light" />
+      <AmbientBackdrop />
 
       {/* Main Screen Content */}
       <View style={styles.content}>
         <View style={[styles.tabContent, currentTab !== 'GAMES' && styles.hiddenTab]}>
-          <GamesScreen />
+          <GamesScreen onFocusFlowChange={setIsNavDockHidden} />
+        </View>
+        <View style={[styles.tabContent, currentTab !== 'HISTORY' && styles.hiddenTab]}>
+          <HistoryScreen onFocusFlowChange={setIsNavDockHidden} />
         </View>
         <View style={[styles.tabContent, currentTab !== 'POST' && styles.hiddenTab]}>
           <PostScreen />
-        </View>
-        <View style={[styles.tabContent, currentTab !== 'HISTORY' && styles.hiddenTab]}>
-          <HistoryScreen />
         </View>
         <View style={[styles.tabContent, currentTab !== 'SETTINGS' && styles.hiddenTab]}>
           <SettingsScreen />
         </View>
       </View>
 
-      {/* Bottom Tab Bar (4 Tabs) with Device Safe Area Insets */}
-      <View
-        style={[
-          styles.tabBar,
-          {
-            paddingBottom: Math.max(insets.bottom, 10),
-            height: 58 + Math.max(insets.bottom, 10)
-          }
-        ]}
-      >
-        <TouchableOpacity
-          style={styles.tabItem}
-          onPress={() => setCurrentTab('GAMES')}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.tabIcon}>⚽</Text>
-          <Text style={[styles.tabLabel, currentTab === 'GAMES' && styles.tabLabelActive]}>
-            Games
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.tabItem}
-          onPress={() => setCurrentTab('POST')}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.tabIcon}>📤</Text>
-          <Text style={[styles.tabLabel, currentTab === 'POST' && styles.tabLabelActive]}>
-            Post
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.tabItem}
-          onPress={() => setCurrentTab('HISTORY')}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.tabIcon}>📜</Text>
-          <Text style={[styles.tabLabel, currentTab === 'HISTORY' && styles.tabLabelActive]}>
-            History
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.tabItem}
-          onPress={() => setCurrentTab('SETTINGS')}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.tabIcon}>⚙️</Text>
-          <Text style={[styles.tabLabel, currentTab === 'SETTINGS' && styles.tabLabelActive]}>
-            Settings
-          </Text>
-        </TouchableOpacity>
-      </View>
+      {/* Floating Icon-Only 4-Tab Glass Bottom Dock */}
+      {!isNavDockHidden && (
+        <FloatingNavDock
+          items={NAV_DOCK_ITEMS}
+          activeId={currentTab}
+          onSelect={(tab) => {
+            setIsNavDockHidden(false);
+            setCurrentTab(tab);
+          }}
+          bottomInset={insets.bottom}
+        />
+      )}
     </View>
   );
 }
@@ -242,10 +230,10 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.primary,
     paddingHorizontal: 24,
     paddingVertical: 12,
-    borderRadius: 10
+    borderRadius: THEME.borderRadius.md
   },
   retryButtonText: {
-    color: '#000000',
+    color: THEME.colors.onPrimary,
     fontWeight: 'bold',
     fontSize: 15
   }

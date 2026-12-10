@@ -29,6 +29,14 @@ import {
 } from '../constants/config';
 import { mobileApi } from '../services/api';
 import { triggerHaptic } from '../utils/haptics';
+import {
+  StudioHeader,
+  StudioButton,
+  GlassCard,
+  StatusBadge,
+  SectionEyebrow,
+  MONO_FONT
+} from '../components/ui/FloodlightUI';
 
 export type DirectMediaType = 'text' | 'photo' | 'video';
 
@@ -128,7 +136,7 @@ export const PostScreen: React.FC = () => {
   const [hasClipboardImage, setHasClipboardImage] = useState(false);
 
   const [platforms, setPlatforms] = useState<DirectPostPlatform[]>(DEFAULT_DIRECT_PLATFORMS);
-  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(['whatsapp']);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(['whatsapp', 'telegram']);
 
   const scrollViewRef = useRef<any>(null);
   const isDescFocusedRef = useRef<boolean>(false);
@@ -490,331 +498,303 @@ export const PostScreen: React.FC = () => {
   );
   const hasCompletedSuccess = outcomes.length > 0 && outcomes.some((o) => o.status === 'SUCCESS');
 
+  // Mockup 17: Full-Screen Broadcast Delivery Status view while publishing / after dispatch
+  if (outcomes.length > 0) {
+    const allComplete = !isPublishing;
+    return (
+      <View style={styles.screen}>
+        <View style={styles.deliveryScreenHeader}>
+          <View>
+            <Text style={styles.deliveryScreenTitle}>BROADCAST DELIVERY</Text>
+            <Text style={styles.deliveryScreenSub}>
+              {selectedMedia ? 'Media Uploaded · ' : ''}
+              {outcomes.length} Channel{outcomes.length === 1 ? '' : 's'}
+            </Text>
+          </View>
+          <StatusBadge
+            label={allComplete ? 'COMPLETE' : 'SENDING'}
+            tone={allComplete ? (hasCompletedSuccess ? 'success' : 'error') : 'tertiary'}
+            dot
+            mono
+          />
+        </View>
+
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={[styles.content, { paddingBottom: 140 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          {selectedMedia && (
+            <GlassCard style={styles.mediaUploadedRow}>
+              <View style={styles.mediaUploadedLeft}>
+                <Ionicons name="cloud-done" size={20} color={THEME.colors.success} />
+                <Text style={styles.mediaUploadedText}>Media attachment uploaded</Text>
+              </View>
+              <Text style={styles.mediaUploadedPct}>
+                {publishPhase === 'uploading' ? '...' : '100%'}
+              </Text>
+            </GlassCard>
+          )}
+
+          {outcomes.map((item) => {
+            const borderColor =
+              item.status === 'SUCCESS'
+                ? THEME.colors.successBorder
+                : item.status === 'FAILED'
+                ? THEME.colors.errorBorder
+                : item.status === 'IN_PROGRESS'
+                ? THEME.colors.tertiaryBorder
+                : THEME.colors.hairline;
+            return (
+              <GlassCard key={item.platform} style={[styles.deliveryItemCard, { borderColor }]}>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <View style={styles.deliveryItemTitleRow}>
+                    <Text style={styles.deliveryItemName}>{item.platformName} Channel</Text>
+                    {item.status === 'SUCCESS' && (
+                      <StatusBadge label="Sent" tone="success" />
+                    )}
+                    {item.status === 'FAILED' && (
+                      <StatusBadge label="Failed" tone="error" />
+                    )}
+                    {item.status === 'IN_PROGRESS' && (
+                      <StatusBadge label="Sending" tone="tertiary" />
+                    )}
+                    {item.status === 'PENDING' && (
+                      <StatusBadge label="Queued" tone="neutral" />
+                    )}
+                  </View>
+                  <Text style={styles.deliveryItemSub} numberOfLines={2}>
+                    {item.status === 'SUCCESS'
+                      ? item.remotePostId
+                        ? `Msg #${item.remotePostId.substring(0, 12)}`
+                        : `Delivered to ${item.platformName} Channel`
+                      : item.status === 'FAILED'
+                      ? item.error || 'Delivery failed'
+                      : item.status === 'IN_PROGRESS'
+                      ? 'Dispatching broadcast...'
+                      : 'Waiting in queue...'}
+                  </Text>
+                </View>
+
+                {item.status === 'IN_PROGRESS' && (
+                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                )}
+                {item.status === 'SUCCESS' && item.remoteUrl && (
+                  <TouchableOpacity
+                    style={styles.deliveryViewBtn}
+                    onPress={() => Linking.openURL(item.remoteUrl!)}
+                  >
+                    <Text style={styles.deliveryViewBtnText}>View</Text>
+                    <Ionicons name="open-outline" size={14} color={THEME.colors.primary} />
+                  </TouchableOpacity>
+                )}
+              </GlassCard>
+            );
+          })}
+        </ScrollView>
+
+        <View style={styles.deliveryScreenFooter}>
+          <StudioButton
+            label="Start New Broadcast"
+            variant="primary"
+            disabled={isPublishing}
+            onPress={handleReset}
+          />
+        </View>
+      </View>
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
-      {/* Top Sticky Header with Title & Post Button on the same top line */}
-      <View style={styles.header}>
-        <View style={styles.headerTopRow}>
-          <Text style={styles.title}>Social Post</Text>
-          <TouchableOpacity
-            style={[styles.headerPostBtn, !canPost && styles.postBtnDisabled]}
-            onPress={handlePublish}
-            disabled={!canPost}
-            activeOpacity={0.85}
-          >
-            {isPublishing ? (
-              <View style={styles.headerPostBtnInner}>
-                <ActivityIndicator color="#020617" size="small" />
-                <Text style={styles.headerPostBtnText}>
-                  {publishPhase === 'uploading' ? 'Uploading...' : 'Posting...'}
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.headerPostBtnInner}>
-                <Ionicons name="paper-plane" size={15} color="#020617" />
-                <Text style={styles.headerPostBtnText}>Post</Text>
-              </View>
-            )}
-          </TouchableOpacity>
-        </View>
-      </View>
+      {/* Identical Studio Header Shell with ONLINE Pill (Mockup 16) */}
+      <StudioHeader online={true} />
 
       <ScrollView
         ref={scrollViewRef}
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: 120 }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-
-        {/* 1. Target Social Media Platforms Dropdown */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>📡 Social Media Channels</Text>
-          <TouchableOpacity
-            style={styles.dropdownTrigger}
-            onPress={() => {
-              triggerHaptic();
-              setIsChannelsDropdownOpen((prev) => !prev);
-            }}
-            activeOpacity={0.8}
-            disabled={isPublishing}
-          >
-            <View style={styles.dropdownSelectedRow}>
-              {selectedPlatforms.length > 0 ? (
-                <>
-                  <View style={styles.dropdownIconStack}>
-                    {platforms
-                      .filter((p) => selectedPlatforms.includes(p.id))
-                      .map((p) => (
-                        <View
-                          key={p.id}
-                          style={[styles.dropdownMiniIcon, { backgroundColor: p.color }]}
-                        >
-                          <Ionicons name={getPlatformIconName(p.id)} size={13} color="#ffffff" />
-                        </View>
-                      ))}
-                  </View>
-                  <Text style={styles.dropdownValueText} numberOfLines={1}>
-                    {platforms
-                      .filter((p) => selectedPlatforms.includes(p.id))
-                      .map((p) => p.name)
-                      .join(', ')}
-                  </Text>
-                </>
-              ) : (
-                <Text style={styles.dropdownPlaceholder}>Select social media channels...</Text>
-              )}
-            </View>
-            <Ionicons
-              name={isChannelsDropdownOpen ? 'chevron-up' : 'chevron-down'}
-              size={18}
-              color="#94a3b8"
-            />
-          </TouchableOpacity>
-
-          {isChannelsDropdownOpen && (
-            <View style={styles.dropdownMenuList}>
-              {platforms.map((platform) => {
-                const isSelected = selectedPlatforms.includes(platform.id);
-                return (
-                  <TouchableOpacity
-                    key={platform.id}
-                    style={[styles.platformRow, isSelected && styles.platformRowSelected]}
-                    onPress={() => togglePlatform(platform.id)}
-                    activeOpacity={0.8}
-                    disabled={isPublishing}
-                  >
-                    <View style={[styles.platformIconBox, { backgroundColor: platform.color }]}>
-                      <Ionicons name={getPlatformIconName(platform.id)} size={18} color="#ffffff" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.platformName}>{platform.name}</Text>
-                    </View>
-                    <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
-                      {isSelected && <Ionicons name="checkmark" size={14} color="#020617" />}
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
+        <View style={styles.broadcastHero}>
+          <Text style={styles.broadcastTitle}>CHANNEL BROADCAST</Text>
+          <Text style={styles.broadcastSub}>
+            Send instant updates or slips to WhatsApp &amp; Telegram channels.
+          </Text>
         </View>
 
-        {/* 2. Unified Post Content Section (Media + Description) */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>📝 Post Content</Text>
-            <TouchableOpacity
-              style={styles.descMenuBtn}
-              onPress={() => {
-                triggerHaptic();
-                setIsDescMenuVisible(true);
-              }}
-              disabled={isPublishing}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Ionicons name="ellipsis-vertical" size={18} color="#cbd5e1" />
-            </TouchableOpacity>
+        {/* 1. Target Channels 2-Column Compact Toggle Cards (Mockup 16) */}
+        <View style={styles.sectionBlock}>
+          <Text style={styles.mockupSectionLabel}>Target Channels</Text>
+          <View style={styles.channelGrid}>
+            {platforms.map((platform) => {
+              const isSelected = selectedPlatforms.includes(platform.id);
+              const iconColor =
+                platform.id === 'whatsapp' ? THEME.colors.success : THEME.colors.tertiary;
+              return (
+                <TouchableOpacity
+                  key={platform.id}
+                  style={[
+                    styles.channelCompactCard,
+                    isSelected && styles.channelCardSelected
+                  ]}
+                  onPress={() => togglePlatform(platform.id)}
+                  activeOpacity={0.82}
+                  disabled={isPublishing}
+                >
+                  <View style={styles.channelCompactLeft}>
+                    <Ionicons name={getPlatformIconName(platform.id)} size={19} color={iconColor} />
+                    <Text style={styles.channelCompactName} numberOfLines={1}>
+                      {platform.name}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                    size={19}
+                    color={isSelected ? THEME.colors.primary : THEME.colors.textMuted}
+                  />
+                </TouchableOpacity>
+              );
+            })}
           </View>
+        </View>
 
+        {/* 2. Broadcast Cyan Clipboard Image Banner (Mockup 16) */}
+        {hasClipboardImage && (
+          <GlassCard variant="tertiary" style={styles.clipboardBannerCard}>
+            <View style={styles.clipboardBannerLeft}>
+              <Ionicons name="clipboard-outline" size={18} color={THEME.colors.tertiary} />
+              <Text style={styles.clipboardBannerText} numberOfLines={1}>
+                {isPastingPhoto ? 'Attaching clipboard image...' : 'Image detected in clipboard'}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.clipboardPastePill}
+              onPress={handlePastePhotoFromClipboard}
+              disabled={isPublishing || isPastingPhoto}
+            >
+              {isPastingPhoto ? (
+                <ActivityIndicator size="small" color={THEME.colors.onTertiary} />
+              ) : (
+                <Text style={styles.clipboardPastePillText}>Paste Image</Text>
+              )}
+            </TouchableOpacity>
+          </GlassCard>
+        )}
+
+        {/* 3. Media Attachment Card (Mockup 16) */}
+        <GlassCard style={styles.mediaCardMockup}>
           {selectedMedia ? (
-            <View style={styles.previewWrap}>
+            <View style={styles.mediaPreviewBox}>
               {selectedMedia.mediaType === 'video' ? (
                 <DirectPostVideoPreview uri={selectedMedia.uri} />
               ) : (
-                <TouchableOpacity
-                  activeOpacity={0.9}
-                  onLongPress={handlePastePhotoFromClipboard}
-                  delayLongPress={350}
-                  disabled={isPublishing || isPastingPhoto}
-                >
-                  <Image source={{ uri: selectedMedia.uri }} style={styles.photoPreview} resizeMode="cover" />
-                </TouchableOpacity>
+                <Image source={{ uri: selectedMedia.uri }} style={styles.mediaPreviewImg} resizeMode="cover" />
               )}
-              <View style={styles.previewFooter}>
-                <Text style={styles.previewFilename} numberOfLines={1}>
-                  {selectedMedia.name}
-                </Text>
-                <View style={styles.previewFooterActions}>
-                  <TouchableOpacity
-                    style={styles.changePhotoBtn}
-                    onPress={handlePickMedia}
-                    onLongPress={handlePastePhotoFromClipboard}
-                    delayLongPress={350}
-                    disabled={isPublishing || isPastingPhoto}
-                  >
-                    <Ionicons name="swap-horizontal" size={14} color={THEME.colors.primary} />
-                    <Text style={styles.changePhotoBtnText}>Change</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => {
-                      triggerHaptic();
-                      setSelectedMedia(null);
-                      setOutcomes([]);
-                    }}
-                    disabled={isPublishing}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Ionicons name="close-circle" size={22} color="#94a3b8" />
-                  </TouchableOpacity>
-                </View>
+              <View style={styles.mediaFloatingControls}>
+                <TouchableOpacity
+                  style={styles.replacePillBtn}
+                  onPress={handlePickMedia}
+                  disabled={isPublishing}
+                >
+                  <Text style={styles.replacePillText}>Replace</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.removeCircleBtn}
+                  onPress={() => {
+                    triggerHaptic();
+                    setSelectedMedia(null);
+                  }}
+                  disabled={isPublishing}
+                >
+                  <Ionicons name="close" size={16} color={THEME.colors.onErrorContainer} />
+                </TouchableOpacity>
               </View>
             </View>
           ) : (
             <TouchableOpacity
-              style={styles.uploadDropzone}
+              style={styles.emptyMediaBox}
               onPress={handlePickMedia}
-              onLongPress={handlePastePhotoFromClipboard}
-              delayLongPress={350}
               activeOpacity={0.8}
-              disabled={isPublishing || isPastingPhoto}
+              disabled={isPublishing}
             >
-              <View style={styles.uploadIconCircle}>
-                {isPastingPhoto ? (
-                  <ActivityIndicator size="small" color={THEME.colors.primary} />
-                ) : (
-                  <Ionicons name="cloud-upload-outline" size={28} color={THEME.colors.primary} />
-                )}
-              </View>
-              <Text style={styles.uploadTitle}>
-                {isPastingPhoto ? 'Pasting from Clipboard...' : 'Upload Photo or Video'}
-              </Text>
-              <Text style={styles.uploadHint}>
-                JPG, PNG, WEBP, GIF, MP4, or MOV · Long-press to paste
-              </Text>
+              <Ionicons name="image-outline" size={26} color={THEME.colors.textMuted} />
+              <Text style={styles.emptyMediaText}>No media attached (optional)</Text>
             </TouchableOpacity>
           )}
-
-          <View style={styles.descInputWrap}>
-            {hasClipboardImage && (
-              <TouchableOpacity
-                style={styles.clipboardImageBanner}
-                onPress={handlePastePhotoFromClipboard}
-                disabled={isPublishing || isPastingPhoto}
-                activeOpacity={0.8}
-              >
-                {isPastingPhoto ? (
-                  <ActivityIndicator size="small" color={THEME.colors.primary} style={{ marginRight: 8 }} />
-                ) : (
-                  <Ionicons name="image-outline" size={16} color={THEME.colors.primary} style={{ marginRight: 8 }} />
-                )}
-                <Text style={styles.clipboardImageBannerText}>
-                  {isPastingPhoto ? 'Adding image from clipboard...' : 'Image detected in clipboard — Tap to attach'}
-                </Text>
-              </TouchableOpacity>
-            )}
-            <TextInput
-              style={[styles.descInput, { height: descInputHeight }]}
-              multiline
-              scrollEnabled={false}
-              value={description}
-              onChangeText={handleDescriptionChange}
-              onContentSizeChange={(e) => {
-                const nextHeight = Math.max(110, Math.ceil(e.nativeEvent.contentSize.height) + 16);
-                setDescInputHeight(nextHeight);
-              }}
-              onFocus={() => {
-                isDescFocusedRef.current = true;
-                checkClipboardForImage();
-                scrollDescriptionAboveKeyboard();
-              }}
-              onBlur={() => {
-                isDescFocusedRef.current = false;
-              }}
-              placeholder="Write your caption, match analysis, or channel announcement..."
-              placeholderTextColor={THEME.colors.textMuted}
-              editable={!isPublishing}
-            />
+          <View style={styles.mediaCardFooter}>
+            <Text style={styles.mediaSupportMono}>JPG / PNG / MP4 supported</Text>
+            <TouchableOpacity onPress={handlePickMedia} disabled={isPublishing}>
+              <Text style={styles.attachDeviceLink}>+ Attach from Device</Text>
+            </TouchableOpacity>
           </View>
+        </GlassCard>
+
+        {/* 4. Broadcast Message Section (Mockup 16) */}
+        <View style={styles.sectionBlock}>
+          <View style={styles.messageHeaderRow}>
+            <Text style={styles.messageLabel}>Broadcast Message</Text>
+            <View style={styles.quickTemplateRow}>
+              <TouchableOpacity
+                style={styles.quickTemplateChip}
+                onPress={handleLoadSportybetSlip}
+                disabled={isPublishing}
+              >
+                <Ionicons name="receipt-outline" size={13} color={THEME.colors.primary} />
+                <Text style={styles.quickTemplateChipText}>Sportybet Slip</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleClearDescription}
+                disabled={isPublishing}
+                style={{ paddingHorizontal: 4 }}
+              >
+                <Text style={styles.clearLinkText}>Clear</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+          <TextInput
+            style={[styles.mockupTextarea, { minHeight: Math.max(110, descInputHeight) }]}
+            multiline
+            scrollEnabled={false}
+            value={description}
+            onChangeText={handleDescriptionChange}
+            onContentSizeChange={(e) => {
+              const nextHeight = Math.max(110, Math.ceil(e.nativeEvent.contentSize.height) + 16);
+              setDescInputHeight(nextHeight);
+            }}
+            onFocus={() => {
+              isDescFocusedRef.current = true;
+              checkClipboardForImage();
+              scrollDescriptionAboveKeyboard();
+            }}
+            onBlur={() => {
+              isDescFocusedRef.current = false;
+            }}
+            placeholder="Write your channel broadcast or booking slip..."
+            placeholderTextColor={THEME.colors.textMuted}
+            editable={!isPublishing}
+          />
         </View>
 
-        {/* Description Options Menu Modal */}
-        <Modal
-          visible={isDescMenuVisible}
-          transparent={true}
-          animationType="fade"
-          onRequestClose={() => setIsDescMenuVisible(false)}
-        >
-          <Pressable
-            style={styles.descMenuOverlay}
-            onPress={() => setIsDescMenuVisible(false)}
-          >
-            <View style={styles.descMenuCard}>
-              <Text style={styles.descMenuTitle}>Description Options</Text>
-              <TouchableOpacity
-                style={styles.descMenuOption}
-                onPress={handleLoadSportybetSlip}
-                activeOpacity={0.75}
-              >
-                <Ionicons name="football-outline" size={18} color={THEME.colors.primary} style={{ marginRight: 10 }} />
-                <Text style={styles.descMenuOptionText}>Load Sportybet Slip</Text>
-              </TouchableOpacity>
-              <View style={styles.descMenuDivider} />
-              <TouchableOpacity
-                style={styles.descMenuOption}
-                onPress={handleClearDescription}
-                activeOpacity={0.75}
-              >
-                <Ionicons name="trash-outline" size={18} color="#f87171" style={{ marginRight: 10 }} />
-                <Text style={[styles.descMenuOptionText, { color: '#f87171' }]}>Clear Description</Text>
-              </TouchableOpacity>
-            </View>
-          </Pressable>
-        </Modal>
-
-        {/* Live Publishing Outcomes */}
-        {outcomes.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>📊 Publishing Status</Text>
-            <View style={styles.outcomeList}>
-              {outcomes.map((item) => (
-                <View key={item.platform} style={styles.outcomeRow}>
-                  <View style={{ flex: 1, marginRight: 8 }}>
-                    <Text style={styles.outcomeName}>{item.platformName}</Text>
-                    {item.status === 'PENDING' && (
-                      <Text style={styles.outcomePending}>Waiting in queue...</Text>
-                    )}
-                    {item.status === 'IN_PROGRESS' && (
-                      <Text style={styles.outcomeInProgress}>Posting...</Text>
-                    )}
-                    {item.status === 'SUCCESS' && (
-                      <Text style={styles.outcomeSuccess}>
-                        ✅ Posted successfully {item.remotePostId ? `(#${item.remotePostId})` : ''}
-                      </Text>
-                    )}
-                    {item.status === 'FAILED' && (
-                      <Text style={styles.outcomeFailed}>❌ {item.error || 'Failed to post'}</Text>
-                    )}
-                  </View>
-                  {item.status === 'IN_PROGRESS' && (
-                    <ActivityIndicator size="small" color={THEME.colors.primary} />
-                  )}
-                  {item.status === 'SUCCESS' && item.remoteUrl && (
-                    <TouchableOpacity
-                      style={styles.viewBtn}
-                      onPress={() => Linking.openURL(item.remoteUrl!)}
-                    >
-                      <Text style={styles.viewBtnText}>View ↗</Text>
-                    </TouchableOpacity>
-                  )}
-                  {item.status === 'FAILED' && (
-                    <Ionicons name="alert-circle" size={20} color="#ef4444" />
-                  )}
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
-
-        {hasCompletedSuccess && !isPublishing && (
-          <TouchableOpacity style={styles.resetBtn} onPress={handleReset} activeOpacity={0.8}>
-            <Text style={styles.resetBtnText}>Start New Post</Text>
-          </TouchableOpacity>
-        )}
+        {/* 5. Primary Publish CTA (Mockup 16) */}
+        <StudioButton
+          label={
+            isPublishing
+              ? publishPhase === 'uploading'
+                ? 'Uploading Media...'
+                : 'Publishing Broadcast...'
+              : `Publish to ${selectedPlatforms.length} Channel${selectedPlatforms.length === 1 ? '' : 's'}`
+          }
+          variant="primary"
+          loading={isPublishing}
+          disabled={!canPost}
+          onPress={handlePublish}
+        />
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -823,15 +803,15 @@ export const PostScreen: React.FC = () => {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: THEME.colors.background
+    backgroundColor: 'transparent'
   },
   scroll: {
     flex: 1
   },
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 40
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 112
   },
   header: {
     paddingHorizontal: 18,
@@ -999,10 +979,10 @@ const styles = StyleSheet.create({
   uploadDropzone: {
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: 'rgba(56, 189, 248, 0.45)',
-    backgroundColor: '#0f172a',
-    borderRadius: 14,
-    paddingVertical: 30,
+    borderColor: THEME.colors.primaryBorder,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderRadius: THEME.borderRadius.md,
+    paddingVertical: 28,
     paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center'
@@ -1120,30 +1100,30 @@ const styles = StyleSheet.create({
   clipboardImageBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(14, 165, 233, 0.14)',
+    backgroundColor: THEME.colors.tertiaryContainer,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.45)',
-    borderRadius: 10,
+    borderColor: THEME.colors.tertiaryBorder,
+    borderRadius: THEME.borderRadius.md,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 10,
     marginBottom: 8
   },
   clipboardImageBannerText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: THEME.colors.primary,
+    fontWeight: '700',
+    color: THEME.colors.onTertiaryContainer,
     flex: 1
   },
   descInput: {
-    backgroundColor: '#1e293b',
-    borderRadius: 10,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderRadius: THEME.borderRadius.md,
     padding: 12,
     color: THEME.colors.textPrimary,
     fontSize: 14,
     textAlignVertical: 'top',
     minHeight: 110,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder
+    borderColor: THEME.colors.hairline
   },
   platformList: {
     gap: 8
@@ -1152,10 +1132,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#0f172a',
+    backgroundColor: THEME.colors.surfaceLow,
     borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 12,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
     paddingHorizontal: 12,
     paddingVertical: 11
   },
@@ -1195,15 +1175,15 @@ const styles = StyleSheet.create({
   platformRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderRadius: THEME.borderRadius.md,
     padding: 12,
     borderWidth: 1.5,
-    borderColor: '#334155'
+    borderColor: THEME.colors.hairline
   },
   platformRowSelected: {
     borderColor: THEME.colors.primary,
-    backgroundColor: 'rgba(14, 165, 233, 0.12)'
+    backgroundColor: THEME.colors.primarySoft
   },
   platformIconBox: {
     width: 36,
@@ -1317,5 +1297,351 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#cbd5e1'
+  },
+  broadcastHero: {
+    marginBottom: 4
+  },
+  broadcastTitle: {
+    fontSize: 24,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+    color: THEME.colors.textPrimary
+  },
+  broadcastSub: {
+    fontSize: 13,
+    color: THEME.colors.textSecondary,
+    marginTop: 2
+  },
+  channelGrid: {
+    flexDirection: 'row',
+    gap: 10
+  },
+  channelCard: {
+    flex: 1,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    padding: 12,
+    gap: 8
+  },
+  channelCardSelected: {
+    backgroundColor: THEME.colors.glassHigh,
+    borderColor: THEME.colors.primaryBorder
+  },
+  channelCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  channelCardName: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: THEME.colors.textPrimary
+  },
+  channelCardStatus: {
+    fontFamily: MONO_FONT,
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary,
+    letterSpacing: 0.3
+  },
+  clipboardBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+    gap: 10
+  },
+  clipboardBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1
+  },
+  clipboardBannerText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.onTertiaryContainer,
+    flex: 1
+  },
+  clipboardPastePill: {
+    backgroundColor: THEME.colors.tertiary,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: THEME.borderRadius.full
+  },
+  clipboardPastePillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: THEME.colors.onTertiary
+  },
+  quickTemplateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  quickTemplateChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: THEME.borderRadius.full,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline
+  },
+  quickTemplateChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.primary
+  },
+  deliveryCard: {
+    marginBottom: 14,
+    gap: 10
+  },
+  deliveryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  deliveryTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+    color: THEME.colors.textPrimary
+  },
+  deliveryMediaMeta: {
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.success
+  },
+  sectionBlock: {
+    gap: 8,
+    marginBottom: 14
+  },
+  mockupSectionLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary
+  },
+  channelCompactCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: THEME.colors.glass,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 13
+  },
+  channelCompactLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1
+  },
+  channelCompactName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  mediaCardMockup: {
+    padding: 12,
+    gap: 10,
+    marginBottom: 14
+  },
+  mediaPreviewBox: {
+    height: 150,
+    borderRadius: THEME.borderRadius.md,
+    overflow: 'hidden',
+    backgroundColor: THEME.colors.surfaceDim,
+    position: 'relative'
+  },
+  mediaPreviewImg: {
+    width: '100%',
+    height: '100%'
+  },
+  mediaFloatingControls: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  replacePillBtn: {
+    backgroundColor: 'rgba(12, 14, 15, 0.85)',
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 5
+  },
+  replacePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  removeCircleBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: THEME.colors.errorContainer,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  emptyMediaBox: {
+    height: 96,
+    borderRadius: THEME.borderRadius.md,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: THEME.colors.hairline,
+    backgroundColor: THEME.colors.surfaceLow,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6
+  },
+  emptyMediaText: {
+    fontSize: 12,
+    color: THEME.colors.textMuted,
+    fontWeight: '600'
+  },
+  mediaCardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  mediaSupportMono: {
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    color: THEME.colors.textSecondary
+  },
+  attachDeviceLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.primary
+  },
+  messageHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  messageLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  clearLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary
+  },
+  mockupTextarea: {
+    backgroundColor: THEME.colors.glass,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: THEME.colors.textPrimary,
+    fontFamily: MONO_FONT,
+    fontSize: 13,
+    lineHeight: 20,
+    textAlignVertical: 'top'
+  },
+  deliveryScreenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.colors.hairlineSubtle,
+    backgroundColor: THEME.colors.glassHeader
+  },
+  deliveryScreenTitle: {
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+    color: THEME.colors.textPrimary
+  },
+  deliveryScreenSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: THEME.colors.success,
+    marginTop: 2
+  },
+  mediaUploadedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12
+  },
+  mediaUploadedLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  mediaUploadedText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: THEME.colors.textPrimary
+  },
+  mediaUploadedPct: {
+    fontFamily: MONO_FONT,
+    fontSize: 12,
+    fontWeight: '800',
+    color: THEME.colors.success
+  },
+  deliveryItemCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 12
+  },
+  deliveryItemTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  deliveryItemName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  deliveryItemSub: {
+    fontFamily: MONO_FONT,
+    fontSize: 12,
+    color: THEME.colors.textSecondary
+  },
+  deliveryViewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 7
+  },
+  deliveryViewBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.primary
+  },
+  deliveryScreenFooter: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 92,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.hairlineSubtle,
+    backgroundColor: THEME.colors.background
   }
 });

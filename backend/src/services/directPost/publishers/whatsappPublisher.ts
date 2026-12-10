@@ -126,6 +126,7 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
         }
 
         const remotePostId = this.extractMessageId(data);
+        const remoteUrl = process.env.WHATSAPP_CHANNEL_INVITE_URL?.trim() || undefined;
         console.log(
           `[WhatsAppDirect] ✅ Text posted to WhatsApp channel! Message ID: ${remotePostId || 'ok'}`
         );
@@ -133,7 +134,8 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
           platform: this.id,
           platformName: this.name,
           status: 'SUCCESS',
-          remotePostId
+          remotePostId,
+          remoteUrl
         };
       } catch (err: any) {
         console.error(`[WhatsAppDirect] ❌ Text post unexpected error:`, err?.message);
@@ -200,6 +202,7 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
       }
 
       const remotePostId = this.extractMessageId(data);
+      const remoteUrl = process.env.WHATSAPP_CHANNEL_INVITE_URL?.trim() || undefined;
       console.log(
         `[WhatsAppDirect] ✅ ${payload.mediaType} posted to WhatsApp channel! Message ID: ${remotePostId || 'ok'}`
       );
@@ -207,7 +210,8 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
         platform: this.id,
         platformName: this.name,
         status: 'SUCCESS',
-        remotePostId
+        remotePostId,
+        remoteUrl
       };
     } catch (err: any) {
       console.error(`[WhatsAppDirect] ❌ Media post unexpected error:`, err?.message);

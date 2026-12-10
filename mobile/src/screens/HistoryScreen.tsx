@@ -34,6 +34,16 @@ import {
   evaluateGroupStatusFromScores
 } from '../utils/scoreEvaluator';
 import { triggerHaptic } from '../utils/haptics';
+import {
+  StudioHeader,
+  TaskHeader,
+  GlassCard,
+  StudioButton,
+  StatusBadge,
+  EmptyStateCard,
+  SectionEyebrow,
+  MONO_FONT
+} from '../components/ui/FloodlightUI';
 
 const { width } = Dimensions.get('window');
 
@@ -94,7 +104,9 @@ const TeamLogoItem: React.FC<{ name: string; logoUrl?: string }> = ({ name, logo
   );
 };
 
-export const HistoryScreen: React.FC = () => {
+export const HistoryScreen: React.FC<{
+  onFocusFlowChange?: (focused: boolean) => void;
+}> = ({ onFocusFlowChange }) => {
   const insets = useSafeAreaInsets();
   const modalTopInset =
     Math.max(insets.top, Platform.OS === 'android' ? RNStatusBar.currentHeight || 28 : 0) + 8;
@@ -174,6 +186,11 @@ export const HistoryScreen: React.FC = () => {
   useEffect(() => {
     loadHistory(false);
   }, []);
+
+  // Hide floating bottom nav dock when viewing Group Detail or Recap Wizard
+  useEffect(() => {
+    onFocusFlowChange?.(Boolean(detailItem || isRecapWizardActive));
+  }, [detailItem, isRecapWizardActive, onFocusFlowChange]);
 
   // Handle hardware/system back press: close detail page or exit select mode
   useEffect(() => {
@@ -700,95 +717,56 @@ export const HistoryScreen: React.FC = () => {
     <View style={styles.screen}>
       {!detailItem ? (
         <>
-          {/* Header bar */}
-          {isSelectMode ? (
-        <View style={[styles.header, styles.selectModeHeader]}>
-          <TouchableOpacity
-            onPress={handleExitSelectMode}
-            style={styles.headerBtn}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <Ionicons name="close" size={24} color={THEME.colors.textPrimary} />
-          </TouchableOpacity>
-
-          <Text style={styles.selectedCountText}>
-            {selectedIds.size} Selected
-          </Text>
-
-          <View style={styles.headerRightActions}>
-            {/* Share Icon Button */}
-            <TouchableOpacity
-              onPress={handleBatchShare}
-              disabled={selectedIds.size === 0 || isBatchSharing}
-              style={[
-                styles.iconActionBtn,
-                (selectedIds.size === 0 || isBatchSharing) && styles.iconActionBtnDisabled
-              ]}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              {isBatchSharing ? (
-                <ActivityIndicator size="small" color={THEME.colors.primary} />
-              ) : (
-                <Ionicons
-                  name="share-social-outline"
-                  size={22}
-                  color={selectedIds.size === 0 ? '#64748b' : THEME.colors.primary}
+          <StudioHeader
+            rightSlot={
+              isSelectMode ? (
+                <StudioButton
+                  label="Done"
+                  variant="secondary"
+                  compact
+                  onPress={handleExitSelectMode}
                 />
+              ) : undefined
+            }
+          />
+          {/* Header bar (Mockup 13) */}
+          <View style={styles.header}>
+            <View style={styles.historyTitleRow}>
+              <Text style={styles.title}>
+                {isSelectMode ? `${selectedIds.size} SELECTED` : 'PREDICTION HISTORY'}
+              </Text>
+              {!isSelectMode && history.length > 0 && (
+                <StatusBadge label={`${history.length} GROUPS`} tone="neutral" mono />
               )}
-            </TouchableOpacity>
-
-            {/* Delete Icon Button */}
-            <TouchableOpacity
-              onPress={handleDeleteBatch}
-              disabled={selectedIds.size === 0 || isDeleting}
-              style={[
-                styles.iconActionBtn,
-                styles.deleteIconBtn,
-                (selectedIds.size === 0 || isDeleting) && styles.iconActionBtnDisabled
-              ]}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              {isDeleting ? (
-                <ActivityIndicator size="small" color="#ef4444" />
-              ) : (
-                <Ionicons
-                  name="trash-outline"
-                  size={22}
-                  color={selectedIds.size === 0 ? '#64748b' : '#ef4444'}
-                />
-              )}
-            </TouchableOpacity>
+            </View>
+            <Text style={styles.subtitle}>
+              {isSelectMode
+                ? 'Tap groups to batch share or delete'
+                : 'Accepted prediction reels · Long-press for batch actions'}
+            </Text>
           </View>
-        </View>
-      ) : (
-        <View style={styles.header}>
-          <Text style={styles.title}>Betting History</Text>
-          <Text style={styles.subtitle}>Past accepted prediction reels</Text>
-        </View>
-      )}
 
       {/* Content */}
       {isLoading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={THEME.colors.primary} />
-          <Text style={styles.loadingText}>Loading betting history...</Text>
+          <Text style={styles.loadingText}>Loading prediction history...</Text>
         </View>
       ) : history.length === 0 ? (
-        <View style={styles.center}>
-          <Text style={styles.emptyIcon}>📜</Text>
-          <Text style={styles.emptyTitle}>No Betting History Yet</Text>
-          <Text style={styles.emptySub}>
-            Accepted prediction groups will appear here with instant video playback and details.
-          </Text>
-          <TouchableOpacity style={styles.refreshBtn} onPress={() => loadHistory(true)}>
-            <Text style={styles.refreshBtnText}>Refresh</Text>
-          </TouchableOpacity>
+        <View style={styles.emptyWrap}>
+          <EmptyStateCard
+            icon="albums-outline"
+            title="No Prediction History Yet"
+            message="Accepted prediction groups will appear here with instant video playback, score validation, and recap exports."
+            actionLabel="Refresh History"
+            onAction={() => loadHistory(true)}
+          />
         </View>
       ) : (
         <FlatList
           data={history}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { paddingBottom: isSelectMode ? 170 : 110 }]}
           onRefresh={() => loadHistory(true)}
           refreshing={isRefreshing}
           renderItem={({ item }) => {
@@ -796,6 +774,7 @@ export const HistoryScreen: React.FC = () => {
             const createdFormatted = formatCreationDateTime(item.createdAt || item.targetDate);
             const gamesCount = item.games?.length || 0;
             const outcome = getGroupOutcome(item);
+            const hitCount = (item.games || []).filter((g) => evaluateGameStatusFromScore(g) === 'HIT').length;
 
             return (
               <TouchableOpacity
@@ -803,56 +782,79 @@ export const HistoryScreen: React.FC = () => {
                   styles.card,
                   isSelectMode && isSelected && styles.cardSelected
                 ]}
-                activeOpacity={0.7}
+                activeOpacity={0.75}
                 onPress={() => handleItemPress(item)}
                 onLongPress={() => handleItemLongPress(item)}
               >
                 {/* Select Mode Checkbox Indicator */}
                 {isSelectMode && (
                   <View style={[styles.checkboxCircle, isSelected && styles.checkboxCircleActive]}>
-                    {isSelected && <Text style={styles.checkboxCheckmark}>✓</Text>}
+                    {isSelected && <Ionicons name="checkmark" size={14} color={THEME.colors.onPrimary} />}
                   </View>
                 )}
 
                 {/* Main Content: Created Date/Time, Games Count & Overall Outcome */}
                 <View style={styles.cardContent}>
                   <View style={styles.dateRow}>
-                    <Text style={styles.dateLabel}>📅 {createdFormatted}</Text>
+                    <Text style={styles.dateLabel}>{createdFormatted}</Text>
                   </View>
                   <View style={styles.badgeRow}>
-                    <View style={styles.gamesCountBadge}>
-                      <Text style={styles.gamesCountText}>
-                        {gamesCount} {gamesCount === 1 ? 'Game' : 'Games'}
-                      </Text>
-                    </View>
+                    <StatusBadge
+                      label={`${gamesCount} ${gamesCount === 1 ? 'GAME' : 'GAMES'}`}
+                      tone="neutral"
+                      mono
+                    />
                     {outcome === 'HIT' && (
-                      <View style={[styles.groupOutcomeBadge, styles.groupOutcomeBadgeHit]}>
-                        <Text style={styles.groupOutcomeBadgeTextHit}>🏆 ALL HIT</Text>
-                      </View>
+                      <StatusBadge label={`Hit · ${hitCount}/${gamesCount}`} tone="success" dot mono />
                     )}
                     {outcome === 'MISS' && (
-                      <View style={[styles.groupOutcomeBadge, styles.groupOutcomeBadgeMiss]}>
-                        <Text style={styles.groupOutcomeBadgeTextMiss}>❌ MISSED</Text>
-                      </View>
+                      <StatusBadge
+                        label={hitCount > 0 ? `Partial · ${hitCount}/${gamesCount}` : `Miss · 0/${gamesCount}`}
+                        tone={hitCount > 0 ? 'warning' : 'error'}
+                        dot
+                        mono
+                      />
                     )}
                     {outcome === 'PENDING' && (
-                      <View style={[styles.groupOutcomeBadge, styles.groupOutcomeBadgePending]}>
-                        <Text style={styles.groupOutcomeBadgeTextPending}>⏳ PENDING</Text>
-                      </View>
+                      <StatusBadge label={`Pending · ${hitCount}/${gamesCount}`} tone="warning" dot mono />
                     )}
                   </View>
                 </View>
 
                 {/* Right Arrow when not in select mode */}
                 {!isSelectMode && (
-                  <View style={styles.arrowContainer}>
-                    <Text style={styles.arrowText}>›</Text>
-                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={THEME.colors.textSecondary} />
                 )}
               </TouchableOpacity>
             );
           }}
         />
+      )}
+
+      {/* Floating Glass Batch Action Bar above Nav Dock (Mockup 13) */}
+      {isSelectMode && (
+        <View style={styles.floatingBatchBar}>
+          <StudioButton
+            label={`Batch Share (${selectedIds.size})`}
+            icon="share-social-outline"
+            variant="primary"
+            compact
+            loading={isBatchSharing}
+            disabled={selectedIds.size === 0 || isBatchSharing}
+            onPress={handleBatchShare}
+            style={{ flex: 1 }}
+          />
+          <StudioButton
+            label={`Delete (${selectedIds.size})`}
+            icon="trash-outline"
+            variant="danger"
+            compact
+            loading={isDeleting}
+            disabled={selectedIds.size === 0 || isDeleting}
+            onPress={handleDeleteBatch}
+            style={{ flex: 1 }}
+          />
+        </View>
       )}
         </>
       ) : isRecapWizardActive && detailItem ? (
@@ -889,180 +891,64 @@ export const HistoryScreen: React.FC = () => {
           />
         </View>
       ) : (
-        /* Full-Page Game Group Details View */
+        /* Full-Page Game Group Details View (Mockup 14) */
         <View style={styles.detailPageContainer}>
-          {/* Page Header with Back Button & Top-Right Action Menu */}
-          <View style={styles.detailPageHeader}>
-            <TouchableOpacity
-              style={styles.detailBackBtn}
-              onPress={() => {
-                setIsDetailMenuOpen(false);
-                setDetailItem(null);
-              }}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Ionicons name="arrow-back" size={22} color={THEME.colors.textPrimary} />
-            </TouchableOpacity>
+          {(() => {
+            const grpOutcome = getGroupOutcome(detailItem);
+            const totalGames = detailItem.games?.length || 0;
+            const hitCount = (detailItem.games || []).filter(
+              (g) => evaluateGameStatusFromScore(g) === 'HIT'
+            ).length;
+            const statusSummary =
+              grpOutcome === 'HIT'
+                ? `ALL HIT · ${hitCount}/${totalGames}`
+                : grpOutcome === 'MISS'
+                ? hitCount > 0
+                  ? `PARTIAL · ${hitCount}/${totalGames} HIT`
+                  : `MISS · 0/${totalGames}`
+                : `PENDING · ${hitCount}/${totalGames} HIT`;
 
-            <View style={styles.detailModalTitleContainer}>
-              <View style={styles.detailTitleRow}>
-                <Text style={styles.detailModalTitle}>Prediction Details</Text>
-                {(() => {
-                  const grpOutcome = getGroupOutcome(detailItem);
-                  return (
-                    <View
-                      style={[
-                        styles.groupOutcomeBadge,
-                        grpOutcome === 'HIT' && styles.groupOutcomeBadgeHit,
-                        grpOutcome === 'MISS' && styles.groupOutcomeBadgeMiss,
-                        grpOutcome === 'PENDING' && styles.groupOutcomeBadgePending
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          grpOutcome === 'HIT' && styles.groupOutcomeBadgeTextHit,
-                          grpOutcome === 'MISS' && styles.groupOutcomeBadgeTextMiss,
-                          grpOutcome === 'PENDING' && styles.groupOutcomeBadgeTextPending
-                        ]}
-                      >
-                        {grpOutcome === 'HIT' && '✓ HIT'}
-                        {grpOutcome === 'MISS' && '✗ MISS'}
-                        {grpOutcome === 'PENDING' && '⏳ PENDING'}
-                      </Text>
-                    </View>
-                  );
-                })()}
-              </View>
-              <Text style={styles.detailModalSubtitle}>
-                {formatCreationDateTime(detailItem.createdAt || detailItem.targetDate)} • {detailItem.games?.length || 0} Games
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.detailMenuBtn, isDetailMenuOpen && styles.detailMenuBtnActive]}
-              onPress={() => setIsDetailMenuOpen((prev) => !prev)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              {isFetchingAiScores || isGeneratingRecap || isSharing || isDeleting ? (
-                <ActivityIndicator size="small" color={THEME.colors.primary} />
-              ) : (
-                <Ionicons name="ellipsis-vertical" size={20} color={THEME.colors.textPrimary} />
-              )}
-            </TouchableOpacity>
-          </View>
-
-          {/* Top-Right Dropdown Menu Overlay (5 Options) */}
-          {isDetailMenuOpen && (
-            <>
-              <TouchableOpacity
-                style={styles.detailMenuBackdrop}
-                activeOpacity={1}
-                onPress={() => setIsDetailMenuOpen(false)}
+            return (
+              <TaskHeader
+                title={formatCreationDateTime(detailItem.createdAt || detailItem.targetDate).toUpperCase()}
+                subtitle={statusSummary}
+                onBack={() => {
+                  setIsDetailMenuOpen(false);
+                  setDetailItem(null);
+                }}
+                rightSlot={
+                  <TouchableOpacity
+                    style={styles.detailTrashCircleBtn}
+                    onPress={() => handleDeleteSingle(detailItem)}
+                    disabled={isDeleting}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    {isDeleting ? (
+                      <ActivityIndicator size="small" color={THEME.colors.onErrorContainer} />
+                    ) : (
+                      <Ionicons name="trash-outline" size={18} color={THEME.colors.onErrorContainer} />
+                    )}
+                  </TouchableOpacity>
+                }
               />
-              <View style={styles.detailMenuDropdown}>
-                <TouchableOpacity
-                  style={styles.detailMenuItem}
-                  onPress={() => {
-                    setIsDetailMenuOpen(false);
-                    handleFetchAiGroupScores(detailItem);
-                  }}
-                  disabled={isFetchingAiScores}
-                >
-                  <Ionicons name="sparkles-outline" size={18} color="#fbbf24" />
-                  <Text style={styles.detailMenuItemText}>AI Fetch Scores</Text>
-                </TouchableOpacity>
+            );
+          })()}
 
-                {(() => {
-                  const allScoresSet = areAllGameScoresSet(detailItem.games || []);
-                  return (
-                    <TouchableOpacity
-                      style={[styles.detailMenuItem, !allScoresSet && styles.detailMenuItemDisabled]}
-                      onPress={() => {
-                        setIsDetailMenuOpen(false);
-                        handleOpenRecapVideoWizard(detailItem);
-                      }}
-                      disabled={!allScoresSet}
-                    >
-                      <Ionicons
-                        name="videocam-outline"
-                        size={18}
-                        color={allScoresSet ? '#38bdf8' : '#64748b'}
-                      />
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          style={[
-                            styles.detailMenuItemText,
-                            !allScoresSet && { color: '#64748b' }
-                          ]}
-                        >
-                          Generate Recap Video
-                        </Text>
-                        {!allScoresSet && (
-                          <Text style={styles.detailMenuItemSubtext}>Set all scores first</Text>
-                        )}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })()}
-
-                <TouchableOpacity
-                  style={styles.detailMenuItem}
-                  onPress={() => {
-                    setIsDetailMenuOpen(false);
-                    handleOpenRecapImage(detailItem);
-                  }}
-                  disabled={isGeneratingRecap}
-                >
-                  <Ionicons name="image-outline" size={18} color="#a78bfa" />
-                  <Text style={styles.detailMenuItemText}>Generate Recap Image</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.detailMenuItem}
-                  onPress={() => {
-                    setIsDetailMenuOpen(false);
-                    handleWatchVideo(detailItem);
-                  }}
-                >
-                  <Ionicons name="play-circle-outline" size={18} color="#34d399" />
-                  <Text style={styles.detailMenuItemText}>Watch Video</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.detailMenuItem}
-                  onPress={() => {
-                    setIsDetailMenuOpen(false);
-                    handleShareVideo(detailItem);
-                  }}
-                  disabled={isSharing}
-                >
-                  <Ionicons name="share-social-outline" size={18} color={THEME.colors.primary} />
-                  <Text style={styles.detailMenuItemText}>Share</Text>
-                </TouchableOpacity>
-
-                <View style={styles.detailMenuDivider} />
-
-                <TouchableOpacity
-                  style={styles.detailMenuItem}
-                  onPress={() => {
-                    setIsDetailMenuOpen(false);
-                    handleDeleteSingle(detailItem);
-                  }}
-                  disabled={isDeleting}
-                >
-                  <Ionicons name="trash-outline" size={18} color="#ef4444" />
-                  <Text style={[styles.detailMenuItemText, styles.detailMenuItemTextDanger]}>Delete</Text>
-                </TouchableOpacity>
-              </View>
-            </>
-          )}
-
-            {/* Games and Predictions List */}
+            {/* Games and Predictions List (Mockup 14) */}
             <ScrollView
               style={styles.detailModalScroll}
-              contentContainerStyle={styles.detailModalScrollContent}
+              contentContainerStyle={[styles.detailModalScrollContent, { paddingBottom: 40 }]}
               showsVerticalScrollIndicator={true}
             >
+              {/* Broadcast Cyan Auto-Fetch Official Final Scores CTA (Mockup 14) */}
+              <StudioButton
+                label={isFetchingAiScores ? 'Fetching Official Scores...' : 'Auto-Fetch Official Final Scores'}
+                icon="sparkles"
+                variant="tertiary"
+                loading={isFetchingAiScores}
+                onPress={() => handleFetchAiGroupScores(detailItem)}
+                style={{ marginBottom: 14 }}
+              />
               {detailItem?.games?.map((game, idx) => {
                 const selections = game.selections || [];
                 const outcomeVal = evaluateGameStatusFromScore(game);
@@ -1083,6 +969,15 @@ export const HistoryScreen: React.FC = () => {
                     onPress={() => openScoreModal(game)}
                     activeOpacity={0.8}
                   >
+                    {/* Top Meta Row: Competition + Tap Score to Edit (Mockup 14) */}
+                    <View style={styles.gameCardMetaRow}>
+                      <Text style={styles.gameCardCompLabel} numberOfLines={1}>
+                        {game.competition || 'Football'}
+                        {game.kickoffTime ? ` · ${formatKickoffTime(game.kickoffTime)}` : ''}
+                      </Text>
+                      <Text style={styles.tapToEditLabel}>Tap Score to Edit</Text>
+                    </View>
+
                     {/* Teams & Score / Kickoff Time Hero Row */}
                     <View style={styles.teamsDisplayRow}>
                       {/* Home */}
@@ -1161,6 +1056,54 @@ export const HistoryScreen: React.FC = () => {
                   </TouchableOpacity>
                 );
               })}
+
+              {/* Group Actions Card (Mockup 14) */}
+              {(() => {
+                const allScoresSet = areAllGameScoresSet(detailItem.games || []);
+                return (
+                  <GlassCard style={styles.groupActionsCard}>
+                    <SectionEyebrow label="Group Actions" />
+                    <View style={styles.groupActionsRow}>
+                      <StudioButton
+                        label="Replay Video"
+                        icon="play-circle-outline"
+                        variant="secondary"
+                        compact
+                        onPress={() => handleWatchVideo(detailItem)}
+                        style={{ flex: 1 }}
+                      />
+                      <StudioButton
+                        label="Share Video"
+                        icon="share-social-outline"
+                        variant="secondary"
+                        compact
+                        loading={isSharing}
+                        onPress={() => handleShareVideo(detailItem)}
+                        style={{ flex: 1 }}
+                      />
+                    </View>
+                    <StudioButton
+                      label="Generate Recap Image"
+                      icon="image-outline"
+                      variant="secondary"
+                      compact
+                      loading={isGeneratingRecap}
+                      onPress={() => handleOpenRecapImage(detailItem)}
+                    />
+                    <StudioButton
+                      label={
+                        allScoresSet
+                          ? 'Generate Results Recap Video'
+                          : 'Set All Final Scores for Recap Video'
+                      }
+                      icon="videocam-outline"
+                      variant="primary"
+                      disabled={!allScoresSet}
+                      onPress={() => handleOpenRecapVideoWizard(detailItem)}
+                    />
+                  </GlassCard>
+                );
+              })()}
             </ScrollView>
         </View>
       )}
@@ -1417,37 +1360,24 @@ export const HistoryScreen: React.FC = () => {
             )}
           </View>
 
-          {/* Bottom Action Footer: Download to Gallery & Native Share */}
+          {/* Bottom Action Footer: Download & Share Image (Mockup 15) */}
           <View style={styles.recapModalFooter}>
-            <TouchableOpacity
-              style={styles.recapDownloadBtn}
+            <StudioButton
+              label="Download"
+              icon="download-outline"
+              variant="secondary"
+              loading={isDownloadingRecap}
               onPress={handleDownloadRecapImage}
-              disabled={isDownloadingRecap}
-            >
-              {isDownloadingRecap ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <>
-                  <Ionicons name="download-outline" size={20} color="#ffffff" style={{ marginRight: 8 }} />
-                  <Text style={styles.recapActionBtnText}>Download to Gallery</Text>
-                </>
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.recapShareBtn}
+              style={{ flex: 1 }}
+            />
+            <StudioButton
+              label="Share Image"
+              icon="share-social-outline"
+              variant="primary"
+              loading={isSharingRecap}
               onPress={handleShareRecapImage}
-              disabled={isSharingRecap}
-            >
-              {isSharingRecap ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <>
-                  <Ionicons name="share-social-outline" size={20} color="#ffffff" style={{ marginRight: 8 }} />
-                  <Text style={styles.recapActionBtnText}>Share Image</Text>
-                </>
-              )}
-            </TouchableOpacity>
+              style={{ flex: 1 }}
+            />
           </View>
         </View>
       </Modal>
@@ -1555,6 +1485,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 16,
+    paddingBottom: 112,
     gap: 12
   },
   card: {
@@ -1742,12 +1673,12 @@ const styles = StyleSheet.create({
     gap: 14
   },
   gameCard: {
-    backgroundColor: '#111c33',
-    borderRadius: 16,
+    backgroundColor: THEME.colors.glass,
+    borderRadius: THEME.borderRadius.lg,
     paddingHorizontal: 14,
     paddingVertical: 14,
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: THEME.colors.hairline,
     borderLeftWidth: 4,
     borderLeftColor: THEME.colors.primary
   },
@@ -2215,10 +2146,10 @@ const styles = StyleSheet.create({
   scoreModalCard: {
     width: '100%',
     maxWidth: 360,
-    backgroundColor: '#0f172a',
-    borderRadius: 20,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderRadius: THEME.borderRadius.xl,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: THEME.colors.hairline,
     padding: 20,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
@@ -2580,5 +2511,69 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 13,
     fontWeight: 'bold'
+  },
+  historyTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10
+  },
+  emptyWrap: {
+    padding: 16,
+    paddingTop: 32
+  },
+  floatingBatchBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 84,
+    flexDirection: 'row',
+    gap: 10,
+    padding: 10,
+    borderRadius: THEME.borderRadius.lg,
+    backgroundColor: THEME.colors.glassHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.primaryBorder,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 12
+  },
+  groupActionsCard: {
+    marginTop: 12,
+    gap: 10
+  },
+  groupActionsRow: {
+    flexDirection: 'row',
+    gap: 10
+  },
+  detailTrashCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: THEME.colors.errorContainer,
+    borderWidth: 1,
+    borderColor: THEME.colors.errorBorder,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  gameCardMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    gap: 8
+  },
+  gameCardCompLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: THEME.colors.textSecondary,
+    flex: 1
+  },
+  tapToEditLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.primary
   }
 });

@@ -17,6 +17,7 @@ import { THEME } from '../constants/theme';
 import { UpcomingGame, PredictionSelection, BettingOption } from '../types';
 import { getConflictingCodes } from '../utils/predictionUtils';
 import { mobileApi } from '../services/api';
+import { StudioButton, StatusBadge } from './ui/FloodlightUI';
 
 export { getConflictingCodes };
 
@@ -310,24 +311,25 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View style={styles.container}>
-          {/* Header */}
-          <View style={styles.header}>
-            <View>
-              <Text style={styles.title}>Pick Betting Predictions</Text>
-              <Text style={styles.subtitle}>
-                {game.homeTeam} vs {game.awayTeam}
-              </Text>
-            </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-              <Text style={styles.closeButtonText}>✕</Text>
-            </TouchableOpacity>
+          {/* Top Drag Handle (Mockup 3) */}
+          <View style={styles.dragHandleWrap}>
+            <View style={styles.dragHandle} />
           </View>
 
-          {/* Selection counter badge */}
-          <View style={styles.counterRow}>
-            <Text style={styles.counterText}>
-              Selected: <Text style={styles.counterHighlight}>{selectedCodes.length}/2 max</Text>
-            </Text>
+          {/* Header */}
+          <View style={styles.header}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={styles.title} numberOfLines={1}>
+                {game.homeTeam.toUpperCase()} VS {game.awayTeam.toUpperCase()}
+              </Text>
+              <Text style={styles.subtitle}>
+                Select up to 2 betting markets · Conflicts auto-resolve
+              </Text>
+            </View>
+            <StatusBadge label={`${selectedCodes.length}/2`} tone="primary" mono style={{ marginRight: 8 }} />
+            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+              <Ionicons name="close" size={18} color={THEME.colors.textPrimary} />
+            </TouchableOpacity>
           </View>
 
           {/* Reason for Prediction (Spoken in Video) */}
@@ -662,6 +664,29 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
               </View>
             )}
           </ScrollView>
+
+          {/* Bottom Sheet Footer (Mockup 3) */}
+          <View style={styles.sheetFooter}>
+            <StudioButton
+              label="Clear Picks"
+              variant="secondary"
+              compact
+              disabled={selectedCodes.length === 0}
+              onPress={() => updateSelectionsAndSave([])}
+              style={{ flex: 1 }}
+            />
+            <StudioButton
+              label={
+                selectedCodes.length > 0
+                  ? `Confirm ${selectedCodes.length} Pick${selectedCodes.length === 1 ? '' : 's'}`
+                  : 'Done'
+              }
+              variant="primary"
+              compact
+              onPress={onClose}
+              style={{ flex: 1.5 }}
+            />
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -678,44 +703,65 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill
   },
   container: {
-    backgroundColor: THEME.colors.cardBackground,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    maxHeight: '85%',
-    paddingTop: 20,
-    paddingBottom: 28,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '88%',
+    paddingTop: 10,
+    paddingBottom: 20,
     borderTopWidth: 1,
-    borderColor: THEME.colors.cardBorder
+    borderColor: THEME.colors.hairline
+  },
+  dragHandleWrap: {
+    alignItems: 'center',
+    paddingBottom: 10
+  },
+  dragHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(226, 226, 227, 0.22)'
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    marginBottom: 8
+    paddingHorizontal: 18,
+    marginBottom: 12
   },
   title: {
-    fontSize: 20,
-    fontWeight: 'bold',
+    fontSize: 17,
+    fontWeight: '900',
+    letterSpacing: 0.3,
     color: THEME.colors.textPrimary
   },
   subtitle: {
-    fontSize: 14,
-    color: THEME.colors.primary,
+    fontSize: 12,
+    color: THEME.colors.textSecondary,
     marginTop: 2
   },
   closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#1e293b',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
     justifyContent: 'center',
     alignItems: 'center'
   },
   closeButtonText: {
-    color: THEME.colors.textSecondary,
+    color: THEME.colors.textPrimary,
     fontSize: 16,
     fontWeight: 'bold'
+  },
+  sheetFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.hairlineSubtle
   },
   counterRow: {
     paddingHorizontal: 20,
@@ -769,11 +815,11 @@ const styles = StyleSheet.create({
     marginBottom: 16
   },
   groupSectionTitle: {
-    color: '#94a3b8',
-    fontSize: 12,
-    fontWeight: 'bold',
+    color: THEME.colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '800',
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: 0.7,
     marginBottom: 8
   },
   segmentedRow: {
@@ -782,39 +828,41 @@ const styles = StyleSheet.create({
   },
   segmentBtn: {
     flex: 1,
-    backgroundColor: '#0f172a',
-    borderRadius: 12,
+    backgroundColor: THEME.colors.surfaceContainer,
+    borderRadius: THEME.borderRadius.md,
     paddingVertical: 12,
     paddingHorizontal: 6,
-    borderWidth: 1.5,
-    borderColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 64,
+    minHeight: 62,
     position: 'relative'
   },
   segmentBtnSelected: {
-    backgroundColor: '#0c4a6e',
+    backgroundColor: THEME.colors.primary,
     borderColor: THEME.colors.primary
   },
   segmentTitle: {
-    color: '#e2e8f0',
+    color: THEME.colors.textPrimary,
     fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
     marginBottom: 3
   },
   segmentTitleSelected: {
-    color: '#ffffff'
+    color: THEME.colors.onPrimary,
+    fontWeight: '800'
   },
   segmentSubtitle: {
-    color: '#64748b',
+    color: THEME.colors.textSecondary,
     fontSize: 11,
     fontWeight: '600',
     textAlign: 'center'
   },
   segmentSubtitleSelected: {
-    color: '#7dd3fc'
+    color: THEME.colors.onPrimary,
+    opacity: 0.85
   },
   segmentActiveDot: {
     position: 'absolute',
@@ -823,7 +871,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: THEME.colors.accentGreen
+    backgroundColor: THEME.colors.onPrimary
   },
   tableHeaderRow: {
     flexDirection: 'row',
@@ -838,13 +886,13 @@ const styles = StyleSheet.create({
     paddingVertical: 4
   },
   tableHeaderTextOver: {
-    color: '#38bdf8',
+    color: THEME.colors.tertiary,
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.5
   },
   tableHeaderTextUnder: {
-    color: '#f87171',
+    color: THEME.colors.error,
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.5
@@ -856,26 +904,26 @@ const styles = StyleSheet.create({
   },
   tableCellBtn: {
     flex: 1,
-    backgroundColor: '#0f172a',
+    backgroundColor: THEME.colors.surfaceContainer,
     borderRadius: 10,
     paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
     position: 'relative'
   },
   tableCellBtnSelected: {
-    backgroundColor: '#0c4a6e',
+    backgroundColor: THEME.colors.primary,
     borderColor: THEME.colors.primary
   },
   tableCellText: {
-    color: '#e2e8f0',
+    color: THEME.colors.textPrimary,
     fontSize: 14,
-    fontWeight: 'bold'
+    fontWeight: '800'
   },
   tableCellTextSelected: {
-    color: '#38bdf8'
+    color: THEME.colors.onPrimary
   },
   tableCellActiveDot: {
     position: 'absolute',
@@ -884,7 +932,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: THEME.colors.accentGreen
+    backgroundColor: THEME.colors.onPrimary
   },
   optionCard: {
     flexDirection: 'row',
@@ -939,11 +987,11 @@ const styles = StyleSheet.create({
   reasonCard: {
     marginHorizontal: 16,
     marginBottom: 12,
-    backgroundColor: '#0f172a',
+    backgroundColor: THEME.colors.surfaceContainer,
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#1e293b'
+    borderColor: THEME.colors.hairline
   },
   reasonCardDisabled: {
     opacity: 0.72
@@ -955,30 +1003,30 @@ const styles = StyleSheet.create({
     marginBottom: 8
   },
   reasonTitle: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '800',
     color: THEME.colors.textSecondary,
     textTransform: 'uppercase',
-    letterSpacing: 0.4
+    letterSpacing: 0.6
   },
   aiReasonBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: THEME.colors.accentGold,
+    backgroundColor: THEME.colors.tertiary,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 14,
+    borderRadius: THEME.borderRadius.full,
     minWidth: 88,
     justifyContent: 'center'
   },
   aiReasonBtnDisabled: {
-    backgroundColor: '#1e293b'
+    backgroundColor: THEME.colors.surfaceHigh
   },
   aiReasonBtnText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#000000'
+    fontWeight: '800',
+    color: THEME.colors.onTertiary
   },
   aiReasonBtnTextDisabled: {
     color: THEME.colors.textMuted
@@ -987,7 +1035,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#131d2f',
+    backgroundColor: THEME.colors.surfaceLow,
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 9
@@ -1000,12 +1048,12 @@ const styles = StyleSheet.create({
   reasonInputWrapper: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: '#1e293b',
+    backgroundColor: THEME.colors.surfaceLow,
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderWidth: 1,
-    borderColor: '#334155'
+    borderColor: THEME.colors.hairline
   },
   reasonInput: {
     flex: 1,
@@ -1024,7 +1072,7 @@ const styles = StyleSheet.create({
   reasonPreviewText: {
     marginTop: 6,
     fontSize: 11,
-    color: '#94a3b8',
+    color: THEME.colors.tertiary,
     fontStyle: 'italic'
   }
 });

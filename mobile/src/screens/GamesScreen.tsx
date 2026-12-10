@@ -43,8 +43,23 @@ import { PredictionPickerModal } from '../components/PredictionPickerModal';
 import { CorrectScorePickerModal } from '../components/CorrectScorePickerModal';
 import { VideoSettingsWizard } from '../components/VideoSettingsWizard';
 import { PreviewModal } from '../components/PreviewModal';
+import {
+  StudioHeader,
+  TaskHeader,
+  GlassCard,
+  StudioButton,
+  StatusBadge,
+  EmptyStateCard,
+  SearchBarInput,
+  DatePillStrip,
+  DatePillItem,
+  SkeletonFixtureCard,
+  MONO_FONT
+} from '../components/ui/FloodlightUI';
 
-export const GamesScreen: React.FC = () => {
+export const GamesScreen: React.FC<{
+  onFocusFlowChange?: (focused: boolean) => void;
+}> = ({ onFocusFlowChange }) => {
   const userTimezone = getUserTimezone();
 
   // Home Hub mode: choose between Normal Predictions, Correct Score, and Match Simulator
@@ -52,6 +67,7 @@ export const GamesScreen: React.FC = () => {
   const isCorrectScoreMode = homeMode === 'CORRECT_SCORE';
   const isSimulationMode = homeMode === 'SIMULATION';
   const [isStartingSimulation, setIsStartingSimulation] = useState(false);
+  const [pendingSimGame, setPendingSimGame] = useState<UpcomingGame | null>(null);
 
   // Correct Score mode state (separate from Normal Predictions draft)
   const [csScores, setCsScores] = useState<
@@ -295,6 +311,11 @@ export const GamesScreen: React.FC = () => {
     loadGamesForDate(selectedDate, true, false);
   }, [selectedDate]);
 
+  // Hide floating bottom nav dock during focused multi-step creation flows
+  useEffect(() => {
+    onFocusFlowChange?.(homeMode !== 'HUB' || isWizardActive);
+  }, [homeMode, isWizardActive, onFocusFlowChange]);
+
   // Handle device back action: cancel selection mode -> exit wizard -> return to Home Hub
   useEffect(() => {
     if (!isSelectionMode && !isWizardActive && homeMode === 'HUB') return;
@@ -367,22 +388,33 @@ export const GamesScreen: React.FC = () => {
     setIsRefreshing(false);
   };
 
-  // Date Navigation
-  const isLeftArrowBlocked = !canGoBackDate(selectedDate);
+  // Date Navigation (Horizontal Date Pill Strip for Mockups 2, 4, 5)
   const displayDateLabel = formatNavDisplayDate(selectedDate);
 
-  const handlePreviousDay = () => {
-    if (canGoBackDate(selectedDate)) {
-      setSelectedDate(getPreviousDayString(selectedDate));
-      setSelectedGameIdsForAi([]);
-      setIsSelectionMode(false);
-      setShowOnlyPredicted(false);
-      setSearchQuery('');
+  const datePills = useMemo<DatePillItem[]>(() => {
+    const items: DatePillItem[] = [];
+    const todayStr = getTodayDateString();
+    let cursor = todayStr;
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    for (let i = 0; i < 7; i++) {
+      const [y, m, d] = cursor.split('-').map(Number);
+      const dt = new Date(y, (m || 1) - 1, d || 1);
+      const dow = dayNames[dt.getDay()] || '';
+      const shortLabel = `${dow} ${d}`;
+      items.push({
+        key: cursor,
+        label: i === 0 ? `Today · ${shortLabel}` : shortLabel,
+        isToday: i === 0
+      });
+      cursor = getNextDayString(cursor);
     }
-  };
+    return items;
+  }, []);
 
-  const handleNextDay = () => {
-    setSelectedDate(getNextDayString(selectedDate));
+  const handleSelectDatePill = (dateStr: string) => {
+    if (dateStr === selectedDate) return;
+    triggerHaptic();
+    setSelectedDate(dateStr);
     setSelectedGameIdsForAi([]);
     setIsSelectionMode(false);
     setShowOnlyPredicted(false);
@@ -607,6 +639,30 @@ export const GamesScreen: React.FC = () => {
     setActiveGameForPicker(null);
   };
 
+  const handleInlineCorrectScoreChange = (gameId: string, homeScore: number, awayScore: number) => {
+    triggerHaptic();
+    setCsScores((prev) => ({
+      ...prev,
+      [gameId]: { homeScore, awayScore }
+    }));
+    setCsSelectionOrder((prev) => (prev.includes(gameId) ? prev : [...prev, gameId]));
+  };
+
+  const handleInlineClearCorrectScore = (gameId: string) => {
+    triggerHaptic();
+    setCsScores((prev) => {
+      const next = { ...prev };
+      delete next[gameId];
+      return next;
+    });
+    setCsSelectionOrder((prev) => prev.filter((id) => id !== gameId));
+    setCsReasons((prev) => {
+      const next = { ...prev };
+      delete next[gameId];
+      return next;
+    });
+  };
+
   const handleClearCorrectScore = () => {
     if (!activeGameForPicker) return;
     const gameId = activeGameForPicker.id;
@@ -661,21 +717,7 @@ export const GamesScreen: React.FC = () => {
   const handleSimulateGame = (game: UpcomingGame) => {
     if (isStartingSimulation) return;
     triggerHaptic();
-    Alert.alert(
-      'Simulate Match?',
-      `Generate a 60-second neon match simulation for:\n\n${game.homeTeam} vs ${game.awayTeam}${
-        game.competition ? `\n(${game.competition})` : ''
-      }`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Generate Video',
-          onPress: () => {
-            executeSimulationForGame(game);
-          }
-        }
-      ]
-    );
+    setPendingSimGame(game);
   };
 
   const handleNextToWizard = () => {
@@ -800,87 +842,157 @@ export const GamesScreen: React.FC = () => {
   };
 
   if (homeMode === 'HUB') {
+    const savedDraftFixturesCount = Object.keys(gameSelections).filter(
+      (id) => (gameSelections[id]?.length || 0) > 0
+    ).length;
+    const savedDraftPicksCount = Object.values(gameSelections).reduce(
+      (sum, arr) => sum + (arr?.length || 0),
+      0
+    );
+    const leagueCount = new Set(games.map((g) => g.competition).filter(Boolean)).size;
+
     return (
-      <ScrollView
-        style={styles.screen}
-        contentContainerStyle={styles.hubContainer}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.hubHeader}>
-          <Text style={styles.hubEyebrow}>GOALCAST STUDIO</Text>
-          <Text style={styles.hubTitle}>Create Predictions</Text>
-          <Text style={styles.hubSubtitle}>
-            Choose a video prediction format to load upcoming fixtures
-          </Text>
-        </View>
-
-        <TouchableOpacity
-          style={styles.hubOptionCard}
-          onPress={() => {
-            triggerHaptic();
-            setHomeMode('NORMAL');
-          }}
-          activeOpacity={0.82}
+      <View style={styles.screen}>
+        <StudioHeader online={!fetchError} />
+        <ScrollView
+          style={styles.screen}
+          contentContainerStyle={styles.hubContainer}
+          showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.hubIconCircle, styles.hubIconNormal]}>
-            <Ionicons name="football-outline" size={28} color="#38bdf8" />
-          </View>
-          <View style={styles.hubOptionBody}>
-            <Text style={styles.hubOptionTitle}>Normal Predictions</Text>
-            <Text style={styles.hubOptionDesc}>
-              Match result (1X2), BTTS, Over/Under goals, Double Chance & Draw No Bet
+          <View style={styles.hubHeader}>
+            <Text style={styles.hubTitle}>CREATE MATCHDAY REEL</Text>
+            <Text style={styles.hubSubtitle}>
+              Pick a production workflow powered by live football fixtures. Ready for 9:16 export across 4 platforms.
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={22} color="#64748b" />
-        </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[styles.hubOptionCard, styles.hubOptionCardGold]}
-          onPress={() => {
-            triggerHaptic();
-            setHomeMode('CORRECT_SCORE');
-          }}
-          activeOpacity={0.82}
-        >
-          <View style={[styles.hubIconCircle, styles.hubIconCorrectScore]}>
-            <Ionicons name="trophy-outline" size={28} color="#fbbf24" />
-          </View>
-          <View style={styles.hubOptionBody}>
-            <View style={styles.hubOptionTitleRow}>
-              <Text style={styles.hubOptionTitle}>Correct Score Predictions</Text>
-            </View>
-            <Text style={styles.hubOptionDesc}>
-              Predict exact final scorelines with quick score pickers or AI exact-score picks
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={22} color="#fbbf24" />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.hubOptionCard, styles.hubOptionCardNeon]}
-          onPress={() => {
-            triggerHaptic();
-            setHomeMode('SIMULATION');
-          }}
-          activeOpacity={0.82}
-        >
-          <View style={[styles.hubIconCircle, styles.hubIconSimulation]}>
-            <Ionicons name="flash-outline" size={28} color="#c084fc" />
-          </View>
-          <View style={styles.hubOptionBody}>
-            <View style={styles.hubOptionTitleRow}>
-              <Text style={styles.hubOptionTitle}>Match Simulator</Text>
-              <View style={[styles.hubNewBadge, styles.hubNeonBadge]}>
-                <Text style={[styles.hubNewBadgeText, styles.hubNeonBadgeText]}>NEW</Text>
+          {/* Saved Draft Ready Card (Mockup 1) */}
+          {savedDraftFixturesCount > 0 && (
+            <GlassCard variant="primary" style={styles.draftCard}>
+              <View style={styles.draftHeaderRow}>
+                <View style={styles.draftTitleRow}>
+                  <Ionicons name="create-outline" size={20} color={THEME.colors.primary} />
+                  <Text style={styles.draftTitle}>Saved Draft Ready</Text>
+                </View>
+                <StatusBadge
+                  label={`${savedDraftFixturesCount} FIXTURE${savedDraftFixturesCount === 1 ? '' : 'S'}`}
+                  tone="primary"
+                  mono
+                />
               </View>
+              <Text style={styles.draftDesc}>
+                Match Predictions · {savedDraftPicksCount} pick{savedDraftPicksCount === 1 ? '' : 's'} saved locally.
+              </Text>
+              <View style={styles.draftFooterRow}>
+                <StudioButton
+                  label="Discard Draft"
+                  variant="ghost"
+                  compact
+                  onPress={() => {
+                    triggerHaptic();
+                    handleDiscardDraft();
+                  }}
+                />
+                <StudioButton
+                  label="Resume Draft"
+                  variant="primary"
+                  compact
+                  onPress={() => {
+                    triggerHaptic();
+                    setHomeMode('NORMAL');
+                  }}
+                />
+              </View>
+            </GlassCard>
+          )}
+
+          <Text style={styles.hubSectionLabel}>Production Workflows</Text>
+
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic();
+              setHomeMode('NORMAL');
+            }}
+            activeOpacity={0.82}
+          >
+            <GlassCard style={styles.hubOptionCard}>
+              <View style={[styles.hubIconCircle, styles.hubIconNormal]}>
+                <Ionicons name="analytics-outline" size={24} color={THEME.colors.onPrimaryContainer} />
+              </View>
+              <View style={styles.hubOptionBody}>
+                <View style={styles.hubOptionTitleRow}>
+                  <Text style={styles.hubOptionTitle}>Match Predictions Reel</Text>
+                  <Ionicons name="chevron-forward" size={20} color={THEME.colors.textSecondary} />
+                </View>
+                <Text style={styles.hubOptionDesc}>
+                  Select multiple fixtures, assign 1–2 market picks per match, or run AI Auto-Predict with spoken reasoning.
+                </Text>
+              </View>
+            </GlassCard>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic();
+              setHomeMode('CORRECT_SCORE');
+            }}
+            activeOpacity={0.82}
+          >
+            <GlassCard style={styles.hubOptionCard}>
+              <View style={[styles.hubIconCircle, styles.hubIconCorrectScore]}>
+                <Ionicons name="trophy-outline" size={24} color={THEME.colors.primary} />
+              </View>
+              <View style={styles.hubOptionBody}>
+                <View style={styles.hubOptionTitleRow}>
+                  <Text style={styles.hubOptionTitle}>Correct Score Reel</Text>
+                  <Ionicons name="chevron-forward" size={20} color={THEME.colors.textSecondary} />
+                </View>
+                <Text style={styles.hubOptionDesc}>
+                  Lock exact 0–9 scorelines per fixture manually or generate AI Correct Score predictions in one tap.
+                </Text>
+              </View>
+            </GlassCard>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic();
+              setHomeMode('SIMULATION');
+            }}
+            activeOpacity={0.82}
+          >
+            <GlassCard style={styles.hubOptionCard}>
+              <View style={[styles.hubIconCircle, styles.hubIconSimulation]}>
+                <Ionicons name="play-circle-outline" size={24} color={THEME.colors.onTertiaryContainer} />
+              </View>
+              <View style={styles.hubOptionBody}>
+                <View style={styles.hubOptionTitleRow}>
+                  <Text style={styles.hubOptionTitle}>Match Simulator Reel</Text>
+                  <Ionicons name="chevron-forward" size={20} color={THEME.colors.textSecondary} />
+                </View>
+                <Text style={styles.hubOptionDesc}>
+                  Pick one headline fixture to render a 60-second physics-based match simulation video directly.
+                </Text>
+              </View>
+            </GlassCard>
+          </TouchableOpacity>
+
+          {/* Today's Slate Summary Card (Mockup 1) */}
+          <GlassCard style={styles.slateCard}>
+            <View>
+              <Text style={styles.slateEyebrow}>UPCOMING SLATE</Text>
+              <Text style={styles.slateValue}>
+                {isLoadingGames
+                  ? 'Syncing live fixtures...'
+                  : `${games.length} Fixtures Across ${Math.max(leagueCount, games.length > 0 ? 1 : 0)} Leagues`}
+              </Text>
             </View>
-            <Text style={styles.hubOptionDesc}>
-              Pick a game to simulate a 60s neon physics match video (not saved in history)
+            <Text style={styles.slateSynced}>
+              {isLoadingGames ? 'SYNCING' : 'SYNCED'}
             </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={22} color="#c084fc" />
-        </TouchableOpacity>
-      </ScrollView>
+          </GlassCard>
+        </ScrollView>
+      </View>
     );
   }
 
@@ -926,196 +1038,196 @@ export const GamesScreen: React.FC = () => {
 
   return (
     <View style={styles.screen}>
-      {/* Mode Navigation Header */}
-      <View style={styles.modeHeaderBar}>
-        <TouchableOpacity
-          style={styles.modeBackBtn}
-          onPress={() => {
-            triggerHaptic();
-            setIsSelectionMode(false);
-            setSelectedGameIdsForAi([]);
-            setShowOnlyPredicted(false);
-            setSearchQuery('');
-            setHomeMode('HUB');
-          }}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        >
-          <Ionicons name="arrow-back" size={20} color={THEME.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.modeHeaderTitle}>
-          {isSimulationMode
-            ? 'Match Simulator'
+      {/* Frosted Glass Task Flow Header */}
+      <TaskHeader
+        title={
+          isSimulationMode
+            ? 'MATCH SIMULATOR'
             : isCorrectScoreMode
-              ? 'Correct Score Predictions'
-              : 'Normal Predictions'}
-        </Text>
-      </View>
+              ? 'CORRECT SCORE'
+              : 'MATCH PREDICTIONS'
+        }
+        subtitle={
+          isSimulationMode
+            ? 'Flow C · Pick 1 Headline Fixture'
+            : isCorrectScoreMode
+              ? 'Flow B · Exact Scoreline (0–9)'
+              : 'Flow A · Select 1+ Fixtures'
+        }
+        onBack={() => {
+          triggerHaptic();
+          setIsSelectionMode(false);
+          setSelectedGameIdsForAi([]);
+          setShowOnlyPredicted(false);
+          setSearchQuery('');
+          setHomeMode('HUB');
+        }}
+        rightSlot={
+          <View style={styles.headerRightGroup}>
+            {isCorrectScoreMode && (
+              <StudioButton
+                label={isSelectionMode ? `AI (${selectedGameIdsForAi.length})` : 'AI Scores'}
+                variant="tertiary"
+                icon="sparkles"
+                compact
+                loading={isGeneratingAi}
+                onPress={() => {
+                  triggerHaptic();
+                  if (isSelectionMode && selectedGameIdsForAi.length > 0) {
+                    handleRunAiPrediction();
+                  } else {
+                    setIsSelectionMode((prev) => !prev);
+                    setSelectedGameIdsForAi([]);
+                  }
+                }}
+              />
+            )}
+            <TouchableOpacity
+              style={styles.refreshCircleBtn}
+              onPress={handlePullToRefresh}
+              disabled={isRefreshing}
+              activeOpacity={0.75}
+            >
+              {isRefreshing ? (
+                <ActivityIndicator size="small" color={THEME.colors.primary} />
+              ) : (
+                <Ionicons name="refresh" size={18} color={THEME.colors.textPrimary} />
+              )}
+            </TouchableOpacity>
+          </View>
+        }
+      />
 
-      {/* Search Bar: Placed at the top */}
-      {!isLoadingGames && !fetchError && games.length > 0 && (
-        <View style={styles.searchContainer}>
-          <View style={[styles.searchBar, isSearchFocused && styles.searchBarFocused]}>
-            <Text style={[styles.searchIcon, isSearchFocused && styles.searchIconFocused]}>🔍</Text>
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search teams, clubs or leagues..."
-              placeholderTextColor="#64748b"
+      {/* Horizontal Date Selector Pills + Glass Search + Broadcast Cyan AI Bar (Mockups 2, 4, 5) */}
+      <View style={styles.discoveryToolbar}>
+        <DatePillStrip
+          dates={datePills}
+          selectedKey={selectedDate}
+          onSelect={handleSelectDatePill}
+        />
+
+        {!isLoadingGames && !fetchError && games.length > 0 && (
+          <View style={styles.searchFilterRow}>
+            <SearchBarInput
               value={searchQuery}
               onChangeText={setSearchQuery}
-              onFocus={() => setIsSearchFocused(true)}
-              onBlur={() => setIsSearchFocused(false)}
-              autoCorrect={false}
-              autoCapitalize="none"
-              returnKeyType="search"
+              placeholder="Search team or competition..."
+              style={{ flex: 1 }}
             />
-            {searchQuery.length > 0 && (
-              <View style={styles.searchRightActions}>
-                <View style={styles.searchCountBadge}>
-                  <Text style={styles.searchCountText}>
-                    {filteredGames.length}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.clearSearchBtn}
-                  onPress={() => setSearchQuery('')}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <Text style={styles.clearSearchText}>✕</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-        </View>
-      )}
-
-      {/* Top Controls Row: Date Navigation on Left, Selection AI Actions on Right */}
-      <View style={styles.topControlsRow}>
-        {/* Date Change Section with Left/Right Arrows */}
-        <View style={styles.dateNavSection}>
-          <TouchableOpacity
-            style={[styles.arrowButton, isLeftArrowBlocked && styles.arrowButtonDisabled]}
-            onPress={handlePreviousDay}
-            disabled={isLeftArrowBlocked}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-            activeOpacity={0.6}
-          >
-            <Ionicons
-              name="chevron-back"
-              size={22}
-              color={isLeftArrowBlocked ? THEME.colors.textMuted : THEME.colors.primary}
-            />
-          </TouchableOpacity>
-
-          <View style={styles.dateBadge}>
-            <Text style={styles.dateBadgeText}>{displayDateLabel}</Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.arrowButton}
-            onPress={handleNextDay}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-            activeOpacity={0.6}
-          >
-            <Ionicons
-              name="chevron-forward"
-              size={22}
-              color={THEME.colors.primary}
-            />
-          </TouchableOpacity>
-        </View>
-
-        {/* Right Section: When selecting, show Cancel + AI; otherwise show Filter Predicted button */}
-        {isSelectionMode ? (
-          <View style={styles.selectionSection}>
-            <TouchableOpacity
-              style={styles.cancelSelectionBtn}
-              onPress={() => {
-                setIsSelectionMode(false);
-                setSelectedGameIdsForAi([]);
-              }}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.cancelSelectionText}>✕ Cancel</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.aiPredictBtn,
-                (isGeneratingAi || selectedGameIdsForAi.length === 0) && styles.aiPredictBtnDisabled
-              ]}
-              onPress={handleRunAiPrediction}
-              disabled={isGeneratingAi || selectedGameIdsForAi.length === 0}
-            >
-              {isGeneratingAi ? (
-                <ActivityIndicator color="#020617" size="small" />
-              ) : (
-                <Text style={styles.aiPredictBtnText}>
-                  ✨ AI ({selectedGameIdsForAi.length})
-                </Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View style={styles.selectionSection}>
-            <TouchableOpacity
-              style={[
-                styles.filterPredictedBtn,
-                showOnlyPredicted && styles.filterPredictedBtnActive,
-                !hasAnyPredictions && styles.filterPredictedBtnDisabled
-              ]}
-              onPress={() => {
-                if (hasAnyPredictions) {
-                  setShowOnlyPredicted(!showOnlyPredicted);
-                }
-              }}
-              onLongPress={() => {
-                triggerHaptic();
-                setIsSelectionMode(true);
-              }}
-              delayLongPress={300}
-              activeOpacity={hasAnyPredictions ? 0.7 : 0.9}
-            >
-              <Text style={styles.filterPredictedIcon}>🎯</Text>
-              <Text
+            {!isSimulationMode && (
+              <TouchableOpacity
                 style={[
-                  styles.filterPredictedText,
-                  showOnlyPredicted && styles.filterPredictedTextActive,
-                  !hasAnyPredictions && styles.filterPredictedTextDisabled
+                  styles.filterPredictedBtn,
+                  showOnlyPredicted && styles.filterPredictedBtnActive,
+                  !hasAnyPredictions && styles.filterPredictedBtnDisabled
                 ]}
+                onPress={() => {
+                  if (hasAnyPredictions) {
+                    triggerHaptic();
+                    setShowOnlyPredicted(!showOnlyPredicted);
+                  }
+                }}
+                activeOpacity={hasAnyPredictions ? 0.75 : 0.9}
               >
-                {showOnlyPredicted ? 'Predicted' : 'Predicted'}
-              </Text>
-              {hasAnyPredictions && (
-                <View
+                <Ionicons
+                  name="checkmark-circle"
+                  size={15}
+                  color={
+                    showOnlyPredicted
+                      ? THEME.colors.onPrimary
+                      : hasAnyPredictions
+                      ? THEME.colors.primary
+                      : THEME.colors.textMuted
+                  }
+                />
+                <Text
                   style={[
-                    styles.filterPredictedBadge,
-                    showOnlyPredicted && styles.filterPredictedBadgeActive
+                    styles.filterPredictedText,
+                    showOnlyPredicted && styles.filterPredictedTextActive,
+                    !hasAnyPredictions && styles.filterPredictedTextDisabled
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.filterPredictedBadgeText,
-                      showOnlyPredicted && styles.filterPredictedBadgeTextActive
-                    ]}
-                  >
-                    {gamesWithPredictions.length}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
+                  {activePredictedGameIds.length}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
+        )}
+
+        {/* Broadcast Cyan AI Auto-Predict Bar (Flow A only — Mockup 2; Flow B has AI Scores in header per Mockup 4) */}
+        {!isSimulationMode && !isCorrectScoreMode && !isLoadingGames && !fetchError && games.length > 0 && (
+          <GlassCard variant="tertiary" style={styles.aiBannerCard}>
+            <View style={styles.aiBannerLeft}>
+              <Ionicons name="sparkles" size={18} color={THEME.colors.tertiary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.aiBannerTitle}>
+                  {isSelectionMode
+                    ? `${selectedGameIdsForAi.length} Match${selectedGameIdsForAi.length === 1 ? '' : 'es'} Selected for AI`
+                    : isCorrectScoreMode
+                    ? 'AI Correct Score Generator'
+                    : 'AI Auto-Predict'}
+                </Text>
+                <Text style={styles.aiBannerSub} numberOfLines={1}>
+                  {isSelectionMode
+                    ? 'Tap fixtures below to queue up to 10 matches'
+                    : 'Long-press any fixture or tap Select to batch AI picks'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.aiBannerActions}>
+              {isSelectionMode ? (
+                <>
+                  <TouchableOpacity
+                    style={styles.aiCancelBtn}
+                    onPress={() => {
+                      setIsSelectionMode(false);
+                      setSelectedGameIdsForAi([]);
+                    }}
+                  >
+                    <Ionicons name="close" size={16} color={THEME.colors.onTertiaryContainer} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.aiGeneratePill,
+                      (isGeneratingAi || selectedGameIdsForAi.length === 0) && { opacity: 0.45 }
+                    ]}
+                    onPress={handleRunAiPrediction}
+                    disabled={isGeneratingAi || selectedGameIdsForAi.length === 0}
+                  >
+                    {isGeneratingAi ? (
+                      <ActivityIndicator size="small" color={THEME.colors.onTertiary} />
+                    ) : (
+                      <Text style={styles.aiGeneratePillText}>
+                        Generate ({selectedGameIdsForAi.length})
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <TouchableOpacity
+                  style={styles.aiGeneratePill}
+                  onPress={() => {
+                    triggerHaptic();
+                    setIsSelectionMode(true);
+                  }}
+                >
+                  <Text style={styles.aiGeneratePillText}>Select</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </GlassCard>
         )}
       </View>
 
-      {/* Main Content: Loading, Error, Empty List, Search Empty, or SectionList */}
+      {/* Main Content: Loading Skeleton, Error, Empty List, Search Empty, or FlatList (Mockup 6) */}
       {isLoadingGames ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={THEME.colors.primary} />
-          <Text style={styles.loadingText}>Loading scheduled matches...</Text>
-        </View>
+        <ScrollView contentContainerStyle={styles.skeletonContainer}>
+          <Text style={styles.skeletonEyebrow}>SYNCING LIVE FIXTURES · {displayDateLabel.toUpperCase()}</Text>
+          <SkeletonFixtureCard count={4} />
+        </ScrollView>
       ) : fetchError ? (
         <ScrollView
-          contentContainerStyle={styles.centerContainer}
+          contentContainerStyle={styles.stateContainer}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -1125,49 +1237,44 @@ export const GamesScreen: React.FC = () => {
             />
           }
         >
-          <Text style={styles.errorIcon}>⚠️</Text>
-          <Text style={styles.errorTitle}>Error Loading Matches</Text>
-          <Text style={styles.errorDetails}>{fetchError}</Text>
-          <Text style={styles.errorServerTarget}>Target: {mobileApi.getBaseUrl()}</Text>
-
+          <EmptyStateCard
+            icon="cloud-offline-outline"
+            tone="error"
+            title="Unable to Reach Fixture Server"
+            message={`${fetchError}\nTarget: ${mobileApi.getBaseUrl()}`}
+            actionLabel="Retry Connection"
+            onAction={() => loadGamesForDate(selectedDate, true, true)}
+          />
           <View style={styles.serverSwitchRow}>
-            <TouchableOpacity
-              style={styles.serverSwitchBtn}
+            <StudioButton
+              label="Production Server"
+              variant="secondary"
+              icon="globe-outline"
+              compact
+              style={{ flex: 1 }}
               onPress={() => {
                 mobileApi.setBaseUrl(PROD_API_HOST);
                 setFetchError(null);
                 loadGamesForDate(selectedDate, true, true);
               }}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.serverSwitchBtnText}>🌐 Switch to Production</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.serverSwitchBtn}
+            />
+            <StudioButton
+              label="Local Wi-Fi IP"
+              variant="secondary"
+              icon="wifi-outline"
+              compact
+              style={{ flex: 1 }}
               onPress={() => {
                 mobileApi.setBaseUrl(LOCAL_DEV_FALLBACK);
                 setFetchError(null);
                 loadGamesForDate(selectedDate, true, true);
               }}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.serverSwitchBtnText}>💻 Switch to Wi-Fi IP</Text>
-            </TouchableOpacity>
+            />
           </View>
-
-          <TouchableOpacity
-            style={styles.retryBtn}
-            onPress={() => loadGamesForDate(selectedDate, true, true)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.retryBtnText}>🔄 Retry Query</Text>
-          </TouchableOpacity>
-          <Text style={styles.pullHint}>Or pull down to refresh</Text>
         </ScrollView>
       ) : games.length === 0 ? (
         <ScrollView
-          contentContainerStyle={styles.centerContainer}
+          contentContainerStyle={styles.stateContainer}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -1177,23 +1284,17 @@ export const GamesScreen: React.FC = () => {
             />
           }
         >
-          <Text style={styles.emptyIcon}>⚽</Text>
-          <Text style={styles.emptyTitle}>No Matches Scheduled</Text>
-          <Text style={styles.emptyText}>
-            No matches found for {displayDateLabel}. Use the right arrow above to check upcoming match days.
-          </Text>
-          <TouchableOpacity
-            style={styles.retryBtn}
-            onPress={() => loadGamesForDate(selectedDate, true, true)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.retryBtnText}>🔄 Refresh Fixtures</Text>
-          </TouchableOpacity>
-          <Text style={styles.pullHint}>Or pull down to refresh</Text>
+          <EmptyStateCard
+            icon="calendar-outline"
+            title={`No Unstarted Fixtures on ${displayDateLabel}`}
+            message="All scheduled competitions are between matchdays. Switch to another date pill above or pull to refresh."
+            actionLabel="Refresh Fixtures"
+            onAction={() => loadGamesForDate(selectedDate, true, true)}
+          />
         </ScrollView>
       ) : filteredGames.length === 0 ? (
         <ScrollView
-          contentContainerStyle={styles.centerContainer}
+          contentContainerStyle={styles.stateContainer}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -1204,40 +1305,28 @@ export const GamesScreen: React.FC = () => {
           }
         >
           {showOnlyPredicted ? (
-            <>
-              <Text style={styles.emptyIcon}>🎯</Text>
-              <Text style={styles.emptyTitle}>No Predictions Found</Text>
-              <Text style={styles.emptyText}>
-                {searchQuery.length > 0
-                  ? `No predictions match "${searchQuery}".`
-                  : 'No matches have predictions yet for this date.'}
-              </Text>
-              <TouchableOpacity
-                style={styles.retryBtn}
-                onPress={() => {
-                  setShowOnlyPredicted(false);
-                  setSearchQuery('');
-                }}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.retryBtnText}>Show All Fixtures</Text>
-              </TouchableOpacity>
-            </>
+            <EmptyStateCard
+              icon="checkmark-circle-outline"
+              title="No Predicted Fixtures"
+              message={
+                searchQuery.length > 0
+                  ? `No predicted matches found for "${searchQuery}".`
+                  : 'No matches have predictions yet for this date.'
+              }
+              actionLabel="Show All Fixtures"
+              onAction={() => {
+                setShowOnlyPredicted(false);
+                setSearchQuery('');
+              }}
+            />
           ) : (
-            <>
-              <Text style={styles.emptyIcon}>🔍</Text>
-              <Text style={styles.emptyTitle}>No Matches Found</Text>
-              <Text style={styles.emptyText}>
-                No fixtures matching "{searchQuery}". Try searching for another team or league.
-              </Text>
-              <TouchableOpacity
-                style={styles.retryBtn}
-                onPress={() => setSearchQuery('')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.retryBtnText}>✕ Clear Search</Text>
-              </TouchableOpacity>
-            </>
+            <EmptyStateCard
+              icon="search-outline"
+              title={`No matches for "${searchQuery}"`}
+              message="Clear your search filter or switch to an upcoming matchday."
+              actionLabel="Clear Search"
+              onAction={() => setSearchQuery('')}
+            />
           )}
         </ScrollView>
       ) : (
@@ -1256,7 +1345,14 @@ export const GamesScreen: React.FC = () => {
           renderItem={({ item }) => (
             <CompetitionCard
               section={item}
+              mode={isSimulationMode ? 'SIMULATION' : isCorrectScoreMode ? 'CORRECT_SCORE' : 'PREDICTION'}
+              dateBadgeLabel={displayDateLabel}
               gameSelections={isSimulationMode ? {} : activeSelectionsMap}
+              gameReasons={isSimulationMode ? {} : isCorrectScoreMode ? csReasons : gameReasons}
+              selectionOrder={isSimulationMode ? [] : activePredictedGameIds}
+              correctScores={isCorrectScoreMode ? csScores : undefined}
+              onChangeCorrectScore={isCorrectScoreMode ? handleInlineCorrectScoreChange : undefined}
+              onClearCorrectScore={isCorrectScoreMode ? handleInlineClearCorrectScore : undefined}
               selectedGameIdsForAi={isSimulationMode ? [] : selectedGameIdsForAi}
               selectionModeEnabled={isSimulationMode ? false : isSelectionMode}
               onToggleSelectForAi={isSimulationMode ? () => {} : handleToggleSelectForAi}
@@ -1268,20 +1364,25 @@ export const GamesScreen: React.FC = () => {
         />
       )}
 
-      {/* Bottom Sticky Action: Next to Video Settings (hidden in Simulation mode) */}
+      {/* Floating Glass Action Bar (Mockups 2 & 4) */}
       {!isSimulationMode && activePredictedGameIds.length > 0 && (
         <View style={styles.bottomBar}>
           <View>
             <Text style={styles.bottomBarCount}>
-              {activePredictedGameIds.length}/10 matches predicted
+              {isCorrectScoreMode
+                ? `${activePredictedGameIds.length} SCORELINE${activePredictedGameIds.length === 1 ? '' : 'S'} SET`
+                : `${activePredictedGameIds.length} MATCH${activePredictedGameIds.length === 1 ? '' : 'ES'} · ${activePredictedGameIds.reduce((sum, id) => sum + (activeSelectionsMap[id]?.length || 0), 0)} PICKS`}
             </Text>
             <Text style={styles.bottomBarSub}>
-              {isCorrectScoreMode ? 'Ready for Exact Score Reel' : 'Ready to generate Reel'}
+              {isCorrectScoreMode ? 'Ready for customization' : 'Draft auto-saved'}
             </Text>
           </View>
-          <TouchableOpacity style={styles.nextBtn} onPress={handleNextToWizard}>
-            <Text style={styles.nextBtnText}>Next: Video Setup →</Text>
-          </TouchableOpacity>
+          <StudioButton
+            label="Continue to Customize"
+            variant="primary"
+            compact
+            onPress={handleNextToWizard}
+          />
         </View>
       )}
 
@@ -1327,6 +1428,65 @@ export const GamesScreen: React.FC = () => {
         />
       )}
 
+      {/* Flow C: Match Simulator Confirmation Modal (Mockup 5) */}
+      <Modal
+        visible={pendingSimGame !== null}
+        transparent={true}
+        animationType="fade"
+        statusBarTranslucent={true}
+        onRequestClose={() => setPendingSimGame(null)}
+      >
+        <View style={styles.aiLoadingOverlay}>
+          <GlassCard variant="high" style={styles.simConfirmCard}>
+            <View style={styles.simConfirmHeader}>
+              <StatusBadge label="60s Physics Simulation" tone="tertiary" dot />
+              <Text style={styles.simConfirmTime}>
+                {pendingSimGame?.kickoffTime
+                  ? new Date(pendingSimGame.kickoffTime).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false
+                    }) + ' LOCAL'
+                  : 'LIVE ENGINE'}
+              </Text>
+            </View>
+
+            <Text style={styles.simConfirmLeague}>
+              {(pendingSimGame?.competition || 'FOOTBALL').toUpperCase()}
+            </Text>
+            <Text style={styles.simConfirmMatchup}>
+              {pendingSimGame?.homeTeam} VS {pendingSimGame?.awayTeam}
+            </Text>
+
+            <View style={styles.simInfoBox}>
+              <Ionicons name="information-circle-outline" size={18} color={THEME.colors.warning} />
+              <Text style={styles.simInfoText}>
+                Simulation reels are ephemeral and will not be saved to Prediction History. You can still download, share, or publish them directly.
+              </Text>
+            </View>
+
+            <View style={styles.simActions}>
+              <StudioButton
+                label="Start 60s Simulation"
+                icon="play"
+                variant="primary"
+                loading={isStartingSimulation}
+                onPress={() => {
+                  const target = pendingSimGame;
+                  setPendingSimGame(null);
+                  if (target) executeSimulationForGame(target);
+                }}
+              />
+              <StudioButton
+                label="Choose Another Match"
+                variant="secondary"
+                onPress={() => setPendingSimGame(null)}
+              />
+            </View>
+          </GlassCard>
+        </View>
+      </Modal>
+
       {/* AI Loading Overlay */}
       <Modal
         visible={isGeneratingAi}
@@ -1361,32 +1521,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    backgroundColor: '#0a0f1d',
+    backgroundColor: THEME.colors.surfaceLow,
     borderBottomWidth: 1,
-    borderColor: THEME.colors.cardBorder
+    borderColor: THEME.colors.hairlineSubtle
   },
   searchContainer: {
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: '#070b16',
+    backgroundColor: THEME.colors.background,
     borderBottomWidth: 1,
-    borderColor: '#17223b'
+    borderColor: THEME.colors.hairlineSubtle
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0f172a',
-    borderRadius: 24,
+    backgroundColor: THEME.colors.surfaceContainer,
+    borderRadius: THEME.borderRadius.md,
     paddingHorizontal: 14,
     height: 44,
-    borderWidth: 1.5,
-    borderColor: '#1e293b'
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline
   },
   searchBarFocused: {
     borderColor: THEME.colors.primary,
-    backgroundColor: '#111e38'
+    backgroundColor: THEME.colors.surfaceHigh
   },
   searchIcon: {
     fontSize: 15,
@@ -1439,16 +1599,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#0f172a',
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    marginTop: 5,
-    marginBottom: 3,
-    borderRadius: 5,
-    borderLeftWidth: 2.5,
+    backgroundColor: THEME.colors.surfaceLow,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    marginTop: 8,
+    marginBottom: 4,
+    borderRadius: THEME.borderRadius.sm,
+    borderLeftWidth: 3,
     borderLeftColor: THEME.colors.primary,
     borderWidth: 1,
-    borderColor: '#1e293b'
+    borderColor: THEME.colors.hairlineSubtle
   },
   sectionHeaderLeft: {
     flexDirection: 'row',
@@ -1724,36 +1884,45 @@ const styles = StyleSheet.create({
   },
   bottomBar: {
     position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: '#0f172a',
-    borderTopWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    bottom: 14,
+    left: 16,
+    right: 16,
+    backgroundColor: THEME.colors.glassLow,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.lg,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 14
+    paddingVertical: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.45,
+    shadowRadius: 18,
+    elevation: 14
   },
   bottomBarCount: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: THEME.colors.accentGold
+    fontFamily: MONO_FONT,
+    fontSize: 13,
+    fontWeight: '800',
+    color: THEME.colors.textPrimary,
+    letterSpacing: 0.3
   },
   bottomBarSub: {
-    fontSize: 12,
-    color: THEME.colors.textSecondary
+    fontSize: 11,
+    color: THEME.colors.textSecondary,
+    marginTop: 2
   },
   nextBtn: {
     backgroundColor: THEME.colors.primary,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: THEME.borderRadius.md
   },
   nextBtnText: {
-    color: '#020617',
-    fontSize: 14,
+    color: THEME.colors.onPrimary,
+    fontSize: 13,
     fontWeight: '900'
   },
   aiLoadingOverlay: {
@@ -1807,13 +1976,13 @@ const styles = StyleSheet.create({
     lineHeight: 18
   },
   hubContainer: {
-    paddingHorizontal: 18,
-    paddingTop: 28,
-    paddingBottom: 32,
-    gap: 16
+    paddingHorizontal: 16,
+    paddingTop: 18,
+    paddingBottom: 112,
+    gap: 14
   },
   hubHeader: {
-    marginBottom: 8
+    marginBottom: 4
   },
   hubEyebrow: {
     color: THEME.colors.primary,
@@ -1826,50 +1995,83 @@ const styles = StyleSheet.create({
     color: THEME.colors.textPrimary,
     fontSize: 26,
     fontWeight: '900',
+    letterSpacing: 0.5,
     marginBottom: 6
   },
   hubSubtitle: {
-    color: '#94a3b8',
-    fontSize: 14,
-    lineHeight: 20
+    color: THEME.colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 19
+  },
+  hubSectionLabel: {
+    color: THEME.colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+    marginTop: 4
+  },
+  draftCard: {
+    gap: 10
+  },
+  draftHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  draftTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  draftTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  draftDesc: {
+    fontSize: 13,
+    color: THEME.colors.textSecondary,
+    lineHeight: 18
+  },
+  draftFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2
   },
   hubOptionCard: {
     flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#0f172a',
-    borderRadius: 18,
-    borderWidth: 1.5,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
-    padding: 18,
-    gap: 14
+    alignItems: 'flex-start',
+    gap: 12
   },
   hubOptionCardGold: {
-    borderColor: 'rgba(251, 191, 36, 0.45)'
+    borderColor: THEME.colors.primaryBorder
   },
   hubOptionCardNeon: {
-    borderColor: 'rgba(192, 132, 252, 0.5)'
+    borderColor: THEME.colors.tertiaryBorder
   },
   hubIconCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: THEME.borderRadius.md,
     alignItems: 'center',
     justifyContent: 'center'
   },
   hubIconNormal: {
-    backgroundColor: 'rgba(56, 189, 248, 0.14)',
+    backgroundColor: THEME.colors.primaryContainer,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)'
+    borderColor: THEME.colors.primaryBorder
   },
   hubIconCorrectScore: {
-    backgroundColor: 'rgba(251, 191, 36, 0.14)',
+    backgroundColor: THEME.colors.surfaceHigh,
     borderWidth: 1,
-    borderColor: 'rgba(251, 191, 36, 0.35)'
+    borderColor: THEME.colors.hairline
   },
   hubIconSimulation: {
-    backgroundColor: 'rgba(192, 132, 252, 0.14)',
+    backgroundColor: THEME.colors.tertiaryContainer,
     borderWidth: 1,
-    borderColor: 'rgba(192, 132, 252, 0.4)'
+    borderColor: THEME.colors.tertiaryBorder
   },
   hubOptionBody: {
     flex: 1
@@ -1877,18 +2079,54 @@ const styles = StyleSheet.create({
   hubOptionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8
-  },
-  hubOptionTitle: {
-    color: '#f8fafc',
-    fontSize: 16,
-    fontWeight: '800',
+    justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 4
   },
+  hubOptionTitle: {
+    color: THEME.colors.textPrimary,
+    fontSize: 16,
+    fontWeight: '800'
+  },
   hubOptionDesc: {
-    color: '#94a3b8',
-    fontSize: 12.5,
+    color: THEME.colors.textSecondary,
+    fontSize: 13,
     lineHeight: 18
+  },
+  slateCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4
+  },
+  slateEyebrow: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary,
+    letterSpacing: 0.4,
+    marginBottom: 2
+  },
+  slateValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  slateSynced: {
+    fontFamily: MONO_FONT,
+    fontSize: 12,
+    fontWeight: '800',
+    color: THEME.colors.primary,
+    letterSpacing: 0.5
+  },
+  refreshCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   hubNewBadge: {
     backgroundColor: 'rgba(251, 191, 36, 0.2)',
@@ -1938,5 +2176,138 @@ const styles = StyleSheet.create({
     color: '#c084fc',
     fontSize: 11.5,
     fontWeight: '700'
+  },
+  headerRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  discoveryToolbar: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
+    gap: 10,
+    backgroundColor: THEME.colors.background,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.colors.hairlineSubtle
+  },
+  searchFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  aiBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    gap: 10
+  },
+  aiBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1
+  },
+  aiBannerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: THEME.colors.onTertiaryContainer
+  },
+  aiBannerSub: {
+    fontSize: 11,
+    color: THEME.colors.onTertiaryContainer,
+    opacity: 0.85,
+    marginTop: 1
+  },
+  aiBannerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  aiCancelBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(0, 0, 0, 0.25)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  aiGeneratePill: {
+    backgroundColor: THEME.colors.tertiary,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: THEME.borderRadius.full
+  },
+  aiGeneratePillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: THEME.colors.onTertiary
+  },
+  skeletonContainer: {
+    padding: 16,
+    gap: 12
+  },
+  skeletonEyebrow: {
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.textMuted,
+    letterSpacing: 0.6
+  },
+  stateContainer: {
+    padding: 16,
+    paddingTop: 28,
+    gap: 12
+  },
+  simConfirmCard: {
+    width: '90%',
+    maxWidth: 380,
+    gap: 12
+  },
+  simConfirmHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
+  },
+  simConfirmTime: {
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary
+  },
+  simConfirmLeague: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1,
+    color: THEME.colors.textSecondary
+  },
+  simConfirmMatchup: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: THEME.colors.textPrimary,
+    letterSpacing: 0.3
+  },
+  simInfoBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    padding: 12
+  },
+  simInfoText: {
+    flex: 1,
+    fontSize: 12,
+    color: THEME.colors.textSecondary,
+    lineHeight: 18
+  },
+  simActions: {
+    gap: 8,
+    marginTop: 4
   }
 });

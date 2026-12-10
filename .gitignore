@@ -42,3 +42,7 @@ latest.mp4
 backend/assets/logos/cache/
  
 backend/bin/
+
+# Design mockups (local reference only)
+/mockups/
+/Mockups/

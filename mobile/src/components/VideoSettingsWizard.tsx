@@ -19,6 +19,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { THEME } from '../constants/theme';
+import { TaskHeader, StatusBadge, MONO_FONT } from './ui/FloodlightUI';
 import {
   DEFAULT_BACKGROUND_VIDEO,
   DEFAULT_BACKGROUND_AUDIO,
@@ -635,6 +636,14 @@ export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      {/* Frosted Glass Task Flow Header (Mockup 7) */}
+      <TaskHeader
+        title="CUSTOMIZE 9:16 REEL"
+        subtitle={`${selectedMatchesCount} Fixture${selectedMatchesCount === 1 ? '' : 's'} Selected`}
+        onBack={handleBackPress}
+        rightSlot={<StatusBadge label="9:16 HD" tone="primary" mono />}
+      />
+
       {/* Scrollable Configuration Form */}
       <ScrollView
         ref={scrollViewRef}
@@ -645,242 +654,279 @@ export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
         automaticallyAdjustKeyboardInsets={true}
         keyboardDismissMode="interactive"
       >
-        {/* Header with Arrow to the left of the title */}
-        <View style={styles.header}>
-          <View style={styles.titleRow}>
-            <TouchableOpacity
-              style={styles.backArrowBtn}
-              onPress={handleBackPress}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="arrow-back" size={24} color="#ffffff" />
-            </TouchableOpacity>
-            <Text style={styles.title}>Video Customization</Text>
-          </View>
-          <Text style={styles.subtitle}>
-            Configuring Reel for {selectedMatchesCount} selected matches
-          </Text>
-        </View>
 
-        {/* 1. Background Video Compact Selector (Opens Scrollable Picker Sheet or Custom Upload) */}
+        {/* 1. Background Video — Inline 9:16 Card Strip (Mockup 7) */}
         <View style={styles.section}>
           <View style={styles.mediaSectionHeader}>
-            <Text style={styles.sectionTitle}>🎬 Background Video</Text>
+            <Text style={styles.sectionTitle}>Background Video</Text>
             <TouchableOpacity
-              style={styles.customHeaderBtn}
+              style={styles.inlineUploadLink}
               onPress={() => handlePickCustomMedia('video')}
               activeOpacity={0.75}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="Add custom background video"
             >
-              <Ionicons name="add" size={20} color={THEME.colors.primary} />
+              <Ionicons name="cloud-upload-outline" size={16} color={THEME.colors.primary} />
+              <Text style={styles.inlineUploadLinkText}>Upload One-Time</Text>
             </TouchableOpacity>
           </View>
-          <View style={styles.compactSelectorRow}>
-            <TouchableOpacity
-              style={[styles.compactSelectorMain, customVideo && styles.compactSelectorMainCustom]}
-              onPress={() => handleOpenPicker('video')}
-              activeOpacity={0.75}
-            >
-              <View style={styles.compactIconBox}>
-                <Ionicons
-                  name={customVideo ? 'cloud-upload' : 'videocam'}
-                  size={20}
-                  color={customVideo ? '#10b981' : THEME.colors.primary}
-                />
-              </View>
-              <View style={styles.mediaListTextWrap}>
-                <Text style={styles.mediaListName} numberOfLines={1}>
-                  {customVideo ? customVideo.name : selectedVideoAsset.name}
-                </Text>
-                <Text style={styles.mediaListFilename} numberOfLines={1}>
-                  {customVideo ? 'Custom file · This video only' : selectedVideoAsset.filename}
-                </Text>
-              </View>
-              {customVideo ? (
+
+          {customVideo && (
+            <View style={styles.customUploadBanner}>
+              <Ionicons name="videocam" size={16} color={THEME.colors.primary} />
+              <Text style={styles.customUploadBannerText} numberOfLines={1}>
+                {customVideo.name} (One-Time)
+              </Text>
+              <TouchableOpacity
+                onPress={() =>
+                  handleOpenVideoPreview({
+                    id: customVideo.uri,
+                    filename: customVideo.name,
+                    name: customVideo.name,
+                    localUri: customVideo.uri
+                  })
+                }
+                style={{ marginRight: 6 }}
+              >
+                <Ionicons name="play-circle" size={20} color={THEME.colors.primary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  triggerHaptic();
+                  setPreviewingVideo(null);
+                  setCustomVideo(null);
+                }}
+              >
+                <Ionicons name="close-circle" size={19} color={THEME.colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.videoCardsScroll}
+          >
+            {availableVideos.map((video) => {
+              const isSelected = !customVideo && selectedVideo === video.filename;
+              return (
                 <TouchableOpacity
+                  key={video.id || video.filename}
+                  style={[styles.videoCardItem, isSelected && styles.videoCardItemSelected]}
                   onPress={() => {
                     triggerHaptic();
-                    setPreviewingVideo(null);
                     setCustomVideo(null);
+                    setSelectedVideo(video.filename);
                   }}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  style={{ marginLeft: 8 }}
+                  activeOpacity={0.82}
                 >
-                  <Ionicons name="close-circle" size={20} color="#94a3b8" />
+                  <View style={styles.videoCardCenterIcon}>
+                    <Ionicons
+                      name={isSelected ? 'film' : 'film-outline'}
+                      size={28}
+                      color={isSelected ? THEME.colors.primary : THEME.colors.textMuted}
+                    />
+                  </View>
+                  <View style={styles.videoCardFooter}>
+                    <Text
+                      style={[
+                        styles.videoCardLabel,
+                        isSelected && { color: THEME.colors.primary }
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {video.name}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        // @ts-ignore
+                        e?.stopPropagation?.();
+                        handleOpenVideoPreview(video);
+                      }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Ionicons
+                        name="play-circle"
+                        size={18}
+                        color={isSelected ? THEME.colors.primary : THEME.colors.textPrimary}
+                      />
+                    </TouchableOpacity>
+                  </View>
                 </TouchableOpacity>
-              ) : (
-                <Ionicons name="chevron-forward" size={18} color="#94a3b8" style={{ marginLeft: 8 }} />
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.compactPreviewBtn}
-              onPress={() =>
-                handleOpenVideoPreview(
-                  customVideo
-                    ? {
-                        id: customVideo.uri,
-                        filename: customVideo.name,
-                        name: customVideo.name,
-                        localUri: customVideo.uri
-                      }
-                    : selectedVideoAsset
-                )
-              }
-              activeOpacity={0.75}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            >
-              <Ionicons name="play-circle" size={20} color={THEME.colors.primary} />
-            </TouchableOpacity>
-          </View>
+              );
+            })}
+          </ScrollView>
         </View>
 
-        {/* 2. Background Audio Compact Selector (Opens Scrollable Picker Sheet or Custom Upload) */}
+        {/* 2. Background Music — Inline Track Rows with Play/Pause Preview (Mockup 7) */}
         <View style={styles.section}>
           <View style={styles.mediaSectionHeader}>
-            <Text style={styles.sectionTitle}>🎵 Background Beat</Text>
+            <Text style={styles.sectionTitle}>Background Music</Text>
             <TouchableOpacity
-              style={styles.customHeaderBtn}
+              style={styles.inlineUploadLink}
               onPress={() => handlePickCustomMedia('audio')}
               activeOpacity={0.75}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="Add custom background audio"
             >
-              <Ionicons name="add" size={20} color={THEME.colors.primary} />
+              <Ionicons name="musical-notes-outline" size={16} color={THEME.colors.primary} />
+              <Text style={styles.inlineUploadLinkText}>Upload Audio</Text>
             </TouchableOpacity>
           </View>
-          <View style={styles.compactSelectorRow}>
-            <TouchableOpacity
-              style={[styles.compactSelectorMain, customAudio && styles.compactSelectorMainCustom]}
-              onPress={() => handleOpenPicker('audio')}
-              activeOpacity={0.75}
-            >
-              <View style={styles.compactIconBox}>
+
+          {customAudio && (
+            <View style={styles.customUploadBanner}>
+              <Ionicons name="musical-notes" size={16} color={THEME.colors.primary} />
+              <Text style={styles.customUploadBannerText} numberOfLines={1}>
+                {customAudio.name} (One-Time)
+              </Text>
+              <TouchableOpacity
+                onPress={() =>
+                  handleToggleAudioPreview({
+                    id: customAudio.uri,
+                    filename: customAudio.name,
+                    name: customAudio.name,
+                    localUri: customAudio.uri
+                  })
+                }
+                style={{ marginRight: 6 }}
+              >
                 <Ionicons
-                  name={customAudio ? 'cloud-upload' : 'musical-notes'}
+                  name={previewingAudio?.filename === customAudio.name ? 'pause-circle' : 'play-circle'}
                   size={20}
-                  color={customAudio ? '#10b981' : THEME.colors.primary}
+                  color={THEME.colors.primary}
                 />
-              </View>
-              <View style={styles.mediaListTextWrap}>
-                <Text style={styles.mediaListName} numberOfLines={1}>
-                  {customAudio ? customAudio.name : selectedAudioAsset.name}
-                </Text>
-                <Text style={styles.mediaListFilename} numberOfLines={1}>
-                  {customAudio ? 'Custom file · This video only' : selectedAudioAsset.filename}
-                </Text>
-              </View>
-              {customAudio ? (
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  triggerHaptic();
+                  setPreviewingAudio(null);
+                  setCustomAudio(null);
+                }}
+              >
+                <Ionicons name="close-circle" size={19} color={THEME.colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <View style={styles.inlineListStack}>
+            {availableAudio.map((audio) => {
+              const isSelected = !customAudio && selectedAudio === audio.filename;
+              const isPlaying = previewingAudio?.filename === audio.filename;
+              return (
                 <TouchableOpacity
+                  key={audio.id || audio.filename}
+                  style={[styles.inlineRowCard, isSelected && styles.inlineRowCardSelected]}
                   onPress={() => {
                     triggerHaptic();
-                    setPreviewingAudio(null);
                     setCustomAudio(null);
+                    setSelectedAudio(audio.filename);
                   }}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  style={{ marginLeft: 8 }}
+                  activeOpacity={0.82}
                 >
-                  <Ionicons name="close-circle" size={20} color="#94a3b8" />
-                </TouchableOpacity>
-              ) : (
-                <Ionicons name="chevron-forward" size={18} color="#94a3b8" style={{ marginLeft: 8 }} />
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.compactPreviewBtn,
-                previewingAudio?.filename === (customAudio ? customAudio.name : selectedAudioAsset.filename) &&
-                  activePicker === null &&
-                  styles.mediaPreviewBtnActive
-              ]}
-              onPress={() =>
-                handleToggleAudioPreview(
-                  customAudio
-                    ? {
-                        id: customAudio.uri,
-                        filename: customAudio.name,
-                        name: customAudio.name,
-                        localUri: customAudio.uri
+                  <TouchableOpacity
+                    style={[
+                      styles.inlinePlayCircle,
+                      (isSelected || isPlaying) && styles.inlinePlayCircleActive
+                    ]}
+                    onPress={(e) => {
+                      // @ts-ignore
+                      e?.stopPropagation?.();
+                      handleToggleAudioPreview(audio);
+                    }}
+                  >
+                    <Ionicons
+                      name={isPlaying ? 'pause' : 'play'}
+                      size={16}
+                      color={
+                        isSelected || isPlaying
+                          ? THEME.colors.onPrimary
+                          : THEME.colors.textPrimary
                       }
-                    : selectedAudioAsset
-                )
-              }
-              activeOpacity={0.75}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            >
-              <Ionicons
-                name={
-                  previewingAudio?.filename === (customAudio ? customAudio.name : selectedAudioAsset.filename) &&
-                  activePicker === null
-                    ? 'stop-circle'
-                    : 'play-circle'
-                }
-                size={20}
-                color={
-                  previewingAudio?.filename === (customAudio ? customAudio.name : selectedAudioAsset.filename) &&
-                  activePicker === null
-                    ? '#020617'
-                    : THEME.colors.primary
-                }
-              />
-            </TouchableOpacity>
+                    />
+                  </TouchableOpacity>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.inlineRowTitle} numberOfLines={1}>
+                      {audio.name}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.inlineRowMono,
+                        (isSelected || isPlaying) && { color: THEME.colors.primary }
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {isPlaying ? 'PLAYING PREVIEW' : audio.filename}
+                    </Text>
+                  </View>
+                  {isSelected && (
+                    <Ionicons name="stats-chart" size={16} color={THEME.colors.primary} />
+                  )}
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
 
-        {/* 3. Voice Actor Compact Selector (Opens Scrollable Picker Sheet) */}
+        {/* 3. AI Voice Narrator — Inline Actor List (Mockup 7) */}
         <View style={styles.section}>
           <View style={styles.mediaSectionHeader}>
-            <Text style={styles.sectionTitle}>🎙️ Voice Actor</Text>
+            <Text style={styles.sectionTitle}>
+              AI Voice Narrator ({availableVoices.length} Actors)
+            </Text>
           </View>
-          <View style={styles.compactSelectorRow}>
-            <TouchableOpacity
-              style={styles.compactSelectorMain}
-              onPress={() => handleOpenPicker('voice')}
-              activeOpacity={0.75}
-            >
-              <View style={styles.compactIconBox}>
-                <Ionicons name="mic" size={20} color={THEME.colors.primary} />
-              </View>
-              <View style={styles.mediaListTextWrap}>
-                <Text style={styles.mediaListName} numberOfLines={1}>
-                  {selectedVoiceOption.name}
-                </Text>
-                <Text style={styles.mediaListFilename} numberOfLines={1}>
-                  {selectedVoiceOption.gender} • {selectedVoiceOption.accent || 'US'}
-                  {selectedVoiceOption.description ? ` • ${selectedVoiceOption.description}` : ''}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#94a3b8" style={{ marginLeft: 8 }} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.compactPreviewBtn,
-                previewingVoice?.id === selectedVoiceOption.id &&
-                  activePicker === null &&
-                  styles.mediaPreviewBtnActive
-              ]}
-              onPress={() => handleToggleVoicePreview(selectedVoiceOption)}
-              activeOpacity={0.75}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            >
-              <Ionicons
-                name={
-                  previewingVoice?.id === selectedVoiceOption.id && activePicker === null
-                    ? 'stop-circle'
-                    : 'play-circle'
-                }
-                size={20}
-                color={
-                  previewingVoice?.id === selectedVoiceOption.id && activePicker === null
-                    ? '#020617'
-                    : THEME.colors.primary
-                }
-              />
-            </TouchableOpacity>
+          <View style={styles.inlineListStack}>
+            {availableVoices.map((voice) => {
+              const isSelected = selectedVoice === voice.id;
+              const isPlaying = previewingVoice?.id === voice.id;
+              return (
+                <TouchableOpacity
+                  key={voice.id}
+                  style={[styles.inlineRowCard, isSelected && styles.inlineRowCardSelected]}
+                  onPress={() => {
+                    triggerHaptic();
+                    setSelectedVoice(voice.id);
+                  }}
+                  activeOpacity={0.82}
+                >
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.voiceInlineTop}>
+                      <Text style={styles.inlineRowTitle}>{voice.name}</Text>
+                      <Text
+                        style={[
+                          styles.voiceMetaTag,
+                          isSelected && { color: THEME.colors.primary }
+                        ]}
+                      >
+                        {voice.gender} · {voice.accent || 'Studio'}
+                      </Text>
+                    </View>
+                    {voice.description ? (
+                      <Text style={styles.voiceDescText} numberOfLines={1}>
+                        {voice.description}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.inlinePlayCircle,
+                      (isSelected || isPlaying) && styles.inlinePlayCircleActive
+                    ]}
+                    onPress={(e) => {
+                      // @ts-ignore
+                      e?.stopPropagation?.();
+                      handleToggleVoicePreview(voice);
+                    }}
+                  >
+                    <Ionicons
+                      name={isPlaying ? 'stop' : 'volume-high'}
+                      size={16}
+                      color={
+                        isSelected || isPlaying
+                          ? THEME.colors.onPrimary
+                          : THEME.colors.textSecondary
+                      }
+                    />
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
 
@@ -933,26 +979,32 @@ export const VideoSettingsWizard: React.FC<VideoSettingsWizardProps> = ({
           />
         </View>
 
-        {/* 5. Thumbnail Frame Selector (Slider from 0 to 60 seconds) */}
+        {/* 5. Cover Thumbnail Frame (5-Button Grid — Mockup 7) */}
         <View style={styles.section}>
           <View style={styles.thumbHeader}>
-            <Text style={styles.sectionTitle}>📸 Thumbnail Frame Time</Text>
-            <View style={styles.thumbTimeBadge}>
-              <Text style={styles.thumbTimeDisplay}>
-                {formatSecondsToMMSS(thumbnailSeconds)} ({Math.round(thumbnailSeconds)}s)
-              </Text>
-            </View>
+            <Text style={styles.sectionTitle}>Cover Thumbnail Frame</Text>
+            <Text style={styles.thumbMonoVal}>{Math.round(thumbnailSeconds)}s</Text>
           </View>
-          <Text style={styles.sectionSubtitle}>
-            Slide or tap to choose the video timestamp (0 to 60s) that social media will use for the thumbnail
-          </Text>
-
-          <ThumbnailTimeSlider
-            seconds={thumbnailSeconds}
-            min={0}
-            max={60}
-            onChange={setThumbnailSeconds}
-          />
+          <View style={styles.thumbGrid}>
+            {[0, 15, 30, 45, 60].map((sec) => {
+              const active = Math.round(thumbnailSeconds) === sec;
+              return (
+                <TouchableOpacity
+                  key={sec}
+                  style={[styles.thumbPresetBtn, active && styles.thumbPresetBtnActive]}
+                  onPress={() => {
+                    triggerHaptic();
+                    setThumbnailSeconds(sec);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.thumbPresetText, active && styles.thumbPresetTextActive]}>
+                    {sec}s
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         </View>
 
         {/* 6. Post Timing: Instant vs DateTime Picker */}
@@ -2417,5 +2469,162 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontWeight: '600',
     marginTop: 2
+  },
+  inlineUploadLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5
+  },
+  inlineUploadLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.primary
+  },
+  customUploadBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: THEME.colors.glassHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.primaryBorder,
+    borderRadius: THEME.borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10
+  },
+  customUploadBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  videoCardsScroll: {
+    gap: 10,
+    paddingRight: 4
+  },
+  videoCardItem: {
+    width: 108,
+    height: 168,
+    borderRadius: THEME.borderRadius.md,
+    backgroundColor: THEME.colors.glass,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    overflow: 'hidden',
+    justifyContent: 'space-between'
+  },
+  videoCardItemSelected: {
+    borderWidth: 2,
+    borderColor: THEME.colors.primary,
+    backgroundColor: THEME.colors.glassHigh
+  },
+  videoCardCenterIcon: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  videoCardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    backgroundColor: 'rgba(12, 14, 15, 0.85)'
+  },
+  videoCardLabel: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  inlineListStack: {
+    gap: 8
+  },
+  inlineRowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.colors.glass,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10
+  },
+  inlineRowCardSelected: {
+    backgroundColor: THEME.colors.glassHigh,
+    borderColor: THEME.colors.primaryBorder
+  },
+  inlinePlayCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: THEME.colors.surfaceHighest,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  inlinePlayCircleActive: {
+    backgroundColor: THEME.colors.primary
+  },
+  inlineRowTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  inlineRowMono: {
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    color: THEME.colors.textSecondary,
+    marginTop: 2
+  },
+  voiceInlineTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap'
+  },
+  voiceMetaTag: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary
+  },
+  voiceDescText: {
+    fontSize: 12,
+    color: THEME.colors.textSecondary,
+    marginTop: 2
+  },
+  thumbMonoVal: {
+    fontFamily: MONO_FONT,
+    fontSize: 13,
+    fontWeight: '800',
+    color: THEME.colors.primary
+  },
+  thumbGrid: {
+    flexDirection: 'row',
+    gap: 8
+  },
+  thumbPresetBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: THEME.borderRadius.md,
+    backgroundColor: THEME.colors.glass,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline
+  },
+  thumbPresetBtnActive: {
+    backgroundColor: THEME.colors.primary,
+    borderColor: THEME.colors.primary
+  },
+  thumbPresetText: {
+    fontFamily: MONO_FONT,
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary
+  },
+  thumbPresetTextActive: {
+    color: THEME.colors.onPrimary,
+    fontWeight: '900'
   }
 });

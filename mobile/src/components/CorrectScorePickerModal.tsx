@@ -255,7 +255,7 @@ export const CorrectScorePickerModal: React.FC<CorrectScorePickerModalProps> = (
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.8)',
+    backgroundColor: 'rgba(12, 14, 15, 0.86)',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 20
@@ -263,10 +263,10 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 380,
-    backgroundColor: '#0f172a',
-    borderRadius: 20,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderRadius: THEME.borderRadius.xl,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: THEME.colors.hairline,
     padding: 20,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
@@ -281,7 +281,7 @@ const styles = StyleSheet.create({
     marginBottom: 16
   },
   title: {
-    color: '#f8fafc',
+    color: THEME.colors.textPrimary,
     fontSize: 17,
     fontWeight: '800'
   },
@@ -304,9 +304,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#1e293b',
+    backgroundColor: THEME.colors.surfaceHigh,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: THEME.colors.hairline,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6

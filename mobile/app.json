@@ -6,33 +6,33 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#020617",
-    "primaryColor": "#10b981",
+    "backgroundColor": "#121415",
+    "primaryColor": "#F3E700",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#020617"
+      "backgroundColor": "#121415"
     },
     "ios": {
       "supportsTablet": true,
-      "backgroundColor": "#020617",
+      "backgroundColor": "#121415",
       "splash": {
         "image": "./assets/splash-icon.png",
         "resizeMode": "contain",
-        "backgroundColor": "#020617"
+        "backgroundColor": "#121415"
       }
     },
     "android": {
       "package": "com.curtismoxebo.goalcaststudio",
-      "backgroundColor": "#020617",
+      "backgroundColor": "#121415",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#020617"
+        "backgroundColor": "#121415"
       },
       "splash": {
         "image": "./assets/splash-icon.png",
         "resizeMode": "contain",
-        "backgroundColor": "#020617"
+        "backgroundColor": "#121415"
       },
       "permissions": [
         "READ_EXTERNAL_STORAGE",
@@ -45,12 +45,12 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#020617",
+          "backgroundColor": "#121415",
           "image": "./assets/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
           "dark": {
-            "backgroundColor": "#020617",
+            "backgroundColor": "#121415",
             "image": "./assets/splash-icon.png"
           }
         }

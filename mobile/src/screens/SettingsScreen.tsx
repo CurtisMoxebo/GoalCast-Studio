@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
-  ScrollView,
-  TouchableOpacity,
   TextInput,
   Switch,
+  TouchableOpacity,
+  ScrollView,
   StyleSheet,
   Alert
 } from 'react-native';
@@ -17,10 +17,18 @@ import {
   DEFAULT_DESCRIPTION_TEMPLATE
 } from '../constants/config';
 import { mobileApi } from '../services/api';
+import {
+  StudioHeader,
+  GlassCard,
+  StudioButton,
+  StatusBadge,
+  MONO_FONT
+} from '../components/ui/FloodlightUI';
 
 export const SettingsScreen: React.FC = () => {
   const [apiUrl, setApiUrl] = useState(mobileApi.getBaseUrl());
   const [pingStatus, setPingStatus] = useState<'idle' | 'checking' | 'online' | 'offline'>('idle');
+  const [pingLatencyMs, setPingLatencyMs] = useState<number | null>(null);
   const [pingMessage, setPingMessage] = useState<string>('');
   const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
   const [cloudProvider, setCloudProvider] = useState('AWS S3');
@@ -32,381 +40,336 @@ export const SettingsScreen: React.FC = () => {
     Alert.alert('Settings Saved', 'Your studio preferences and API server URL have been updated.');
   };
 
+  const handleTestConnection = async () => {
+    mobileApi.setBaseUrl(apiUrl);
+    setPingStatus('checking');
+    const started = Date.now();
+    const res = await mobileApi.checkHealth();
+    const elapsed = Math.max(1, Date.now() - started);
+    if (res.ok) {
+      setPingStatus('online');
+      setPingLatencyMs(elapsed);
+      setPingMessage(`Connected to server (HTTP 200 · ${elapsed}ms)`);
+    } else {
+      setPingStatus('offline');
+      setPingLatencyMs(null);
+      setPingMessage(res.error || 'Connection failed');
+    }
+  };
+
+  const statusTone =
+    pingStatus === 'online'
+      ? 'success'
+      : pingStatus === 'offline'
+        ? 'error'
+        : pingStatus === 'checking'
+          ? 'warning'
+          : 'neutral';
+
+  const statusLabel =
+    pingStatus === 'checking'
+      ? 'CHECKING...'
+      : pingStatus === 'online'
+        ? `ONLINE${pingLatencyMs ? ` · ${pingLatencyMs}ms` : ''}`
+        : pingStatus === 'offline'
+          ? 'OFFLINE'
+          : 'READY';
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Studio Settings</Text>
-        <Text style={styles.subtitle}>Configure server connection, generation defaults & cloud sync</Text>
-      </View>
+    <View style={styles.screen}>
+      <StudioHeader online={pingStatus !== 'offline'} />
 
-      {/* Backend API Server Connectivity */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>🌐 API Server Connection</Text>
-          <View
-            style={[
-              styles.statusPill,
-              pingStatus === 'online'
-                ? styles.statusOnline
-                : pingStatus === 'offline'
-                ? styles.statusOffline
-                : styles.statusIdle
-            ]}
-          >
-            <Text style={styles.statusPillText}>
-              {pingStatus === 'checking'
-                ? '⏳ Checking...'
-                : pingStatus === 'online'
-                ? '🟢 Online'
-                : pingStatus === 'offline'
-                ? '🔴 Offline'
-                : '⚪ Ready'}
-            </Text>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        <Text style={styles.pageTitle}>SETTINGS & DIAGNOSTICS</Text>
+
+        {/* 1. Backend Server Connection (Mockup 18) */}
+        <GlassCard style={styles.sectionCard}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>Backend Server Connection</Text>
+            <StatusBadge label={statusLabel} tone={statusTone} dot mono />
           </View>
-        </View>
-        <Text style={styles.cardDesc}>
-          Configure which backend your device connects to. On real phones, use your local Wi-Fi IP or the cloud server.
-        </Text>
 
-        <TextInput
-          style={styles.input}
-          value={apiUrl}
-          onChangeText={setApiUrl}
-          placeholder="http://192.168.0.15:5000"
-          placeholderTextColor={THEME.colors.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
+          <View style={styles.presetGrid}>
+            <TouchableOpacity
+              style={[
+                styles.presetBtn,
+                apiUrl === PROD_API_HOST && styles.presetBtnActive
+              ]}
+              onPress={() => {
+                setApiUrl(PROD_API_HOST);
+                mobileApi.setBaseUrl(PROD_API_HOST);
+              }}
+              activeOpacity={0.8}
+            >
+              <Text
+                style={[
+                  styles.presetBtnText,
+                  apiUrl === PROD_API_HOST && styles.presetBtnTextActive
+                ]}
+              >
+                Production Cloud
+              </Text>
+            </TouchableOpacity>
 
-        <View style={styles.presetRow}>
-          <TouchableOpacity
-            style={[styles.presetBtn, apiUrl === LOCAL_DEV_FALLBACK && styles.presetBtnActive]}
-            onPress={() => {
-              setApiUrl(LOCAL_DEV_FALLBACK);
-              mobileApi.setBaseUrl(LOCAL_DEV_FALLBACK);
-            }}
-          >
-            <Text style={styles.presetBtnText}>💻 Local Wi-Fi (192.168.0.15)</Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.presetBtn,
+                apiUrl === LOCAL_DEV_FALLBACK && styles.presetBtnActive
+              ]}
+              onPress={() => {
+                setApiUrl(LOCAL_DEV_FALLBACK);
+                mobileApi.setBaseUrl(LOCAL_DEV_FALLBACK);
+              }}
+              activeOpacity={0.8}
+            >
+              <Text
+                style={[
+                  styles.presetBtnText,
+                  apiUrl === LOCAL_DEV_FALLBACK && styles.presetBtnTextActive
+                ]}
+              >
+                Local Wi-Fi Dev
+              </Text>
+            </TouchableOpacity>
+          </View>
 
-          <TouchableOpacity
-            style={[styles.presetBtn, apiUrl === PROD_API_HOST && styles.presetBtnActive]}
-            onPress={() => {
-              setApiUrl(PROD_API_HOST);
-              mobileApi.setBaseUrl(PROD_API_HOST);
-            }}
-          >
-            <Text style={styles.presetBtnText}>🌐 Production Server</Text>
-          </TouchableOpacity>
-        </View>
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>Backend API URL</Text>
+            <TextInput
+              style={styles.monoInput}
+              value={apiUrl}
+              onChangeText={setApiUrl}
+              placeholder="https://goalcast-zone-api.moxebocurtis.com"
+              placeholderTextColor={THEME.colors.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          </View>
 
-        <TouchableOpacity
-          style={styles.testBtn}
-          onPress={async () => {
-            mobileApi.setBaseUrl(apiUrl);
-            setPingStatus('checking');
-            const res = await mobileApi.checkHealth();
-            if (res.ok) {
-              setPingStatus('online');
-              setPingMessage('Successfully connected to server (HTTP 200)');
-            } else {
-              setPingStatus('offline');
-              setPingMessage(res.error || 'Connection failed');
-            }
-          }}
-        >
-          <Text style={styles.testBtnText}>⚡ Test & Apply Connection</Text>
-        </TouchableOpacity>
-        {pingMessage ? (
-          <Text style={[styles.pingResult, pingStatus === 'online' ? styles.pingSuccess : styles.pingError]}>
-            {pingMessage}
-          </Text>
-        ) : null}
-      </View>
-
-      {/* Cloud Storage Setup Card */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>☁️ Cloud Storage (Upcoming)</Text>
-          <Switch
-            value={cloudSyncEnabled}
-            onValueChange={setCloudSyncEnabled}
-            trackColor={{ false: '#334155', true: THEME.colors.primary }}
+          <StudioButton
+            label="Test Live Connectivity"
+            icon="pulse-outline"
+            variant="secondary"
+            loading={pingStatus === 'checking'}
+            onPress={handleTestConnection}
           />
-        </View>
-        <Text style={styles.cardDesc}>
-          Enable automatic backup and sync of generated prediction videos to the cloud. Currently all videos are saved locally to your device storage.
-        </Text>
-        {cloudSyncEnabled && (
-          <View style={styles.cloudOptions}>
-            <Text style={styles.inputLabel}>Storage Provider:</Text>
-            <View style={styles.pillRow}>
-              {['AWS S3', 'Google Cloud', 'Cloudflare R2'].map((provider) => (
+
+          {pingMessage ? (
+            <Text
+              style={[
+                styles.pingResult,
+                { color: pingStatus === 'online' ? THEME.colors.success : THEME.colors.error }
+              ]}
+            >
+              {pingMessage}
+            </Text>
+          ) : null}
+        </GlassCard>
+
+        {/* 2. Generation Defaults */}
+        <GlassCard style={styles.sectionCard}>
+          <Text style={styles.cardTitle}>Generation Defaults</Text>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>Default Cover Thumbnail Timestamp</Text>
+            <TextInput
+              style={styles.monoInput}
+              value={defaultThumbnailTime}
+              onChangeText={setDefaultThumbnailTime}
+              placeholder="00:05"
+              placeholderTextColor={THEME.colors.textMuted}
+            />
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>Default Social Caption Template</Text>
+            <TextInput
+              style={[styles.bodyInput, styles.textArea]}
+              multiline
+              numberOfLines={3}
+              value={defaultDescription}
+              onChangeText={setDefaultDescription}
+              placeholderTextColor={THEME.colors.textMuted}
+            />
+          </View>
+        </GlassCard>
+
+        {/* 3. Cloud Backup & Sync */}
+        <GlassCard style={styles.sectionCard}>
+          <View style={styles.cardHeader}>
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <Text style={styles.cardTitle}>Cloud Backup & Sync</Text>
+              <Text style={styles.cardSub}>Auto-sync rendered reels and history</Text>
+            </View>
+            <Switch
+              value={cloudSyncEnabled}
+              onValueChange={setCloudSyncEnabled}
+              trackColor={{ false: THEME.colors.surfaceHighest, true: THEME.colors.primary }}
+              thumbColor={cloudSyncEnabled ? THEME.colors.onPrimary : THEME.colors.textSecondary}
+            />
+          </View>
+
+          <View style={styles.providerGrid}>
+            {['AWS S3', 'GCS', 'R2'].map((provider) => {
+              const isSelected = cloudProvider === provider;
+              return (
                 <TouchableOpacity
                   key={provider}
-                  style={[styles.pill, cloudProvider === provider && styles.pillActive]}
+                  style={[styles.providerChip, isSelected && styles.providerChipActive]}
                   onPress={() => setCloudProvider(provider)}
+                  activeOpacity={0.8}
                 >
-                  <Text style={[styles.pillText, cloudProvider === provider && styles.pillTextActive]}>
+                  <Text
+                    style={[styles.providerChipText, isSelected && styles.providerChipTextActive]}
+                  >
                     {provider}
                   </Text>
                 </TouchableOpacity>
-              ))}
-            </View>
+              );
+            })}
           </View>
-        )}
-      </View>
+        </GlassCard>
 
-      {/* Video Defaults */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>⏱️ Default Thumbnail Timeframe</Text>
-        <Text style={styles.cardDesc}>
-          Default frame timestamp for capturing reel thumbnails (Range 00:00 to 01:00).
-        </Text>
-        <TextInput
-          style={styles.input}
-          value={defaultThumbnailTime}
-          onChangeText={setDefaultThumbnailTime}
-          placeholder="00:03"
-          placeholderTextColor={THEME.colors.textMuted}
+        <StudioButton
+          label="Save Preferences"
+          icon="checkmark-circle-outline"
+          variant="primary"
+          onPress={handleSave}
         />
-      </View>
-
-      {/* Caption Template */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>📝 Default Caption Template</Text>
-        <Text style={styles.cardDesc}>
-          Use &#123;date&#125; as placeholder for formatted match date.
-        </Text>
-        <TextInput
-          style={[styles.input, styles.textArea]}
-          multiline
-          numberOfLines={3}
-          value={defaultDescription}
-          onChangeText={setDefaultDescription}
-          placeholderTextColor={THEME.colors.textMuted}
-        />
-      </View>
-
-      {/* Media Management Placeholders */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>🎬 Background Assets Manager</Text>
-        <Text style={styles.cardDesc}>
-          Upload or manage custom vertical background video loops and low-volume background beats.
-        </Text>
-        <View style={styles.btnRow}>
-          <TouchableOpacity
-            style={styles.actionBtn}
-            onPress={() => Alert.alert('Media Manager', 'Add background videos will be enabled in next release.')}
-          >
-            <Text style={styles.actionBtnText}>+ Add Videos</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.actionBtn}
-            onPress={() => Alert.alert('Media Manager', 'Add background audio tracks will be enabled in next release.')}
-          >
-            <Text style={styles.actionBtnText}>+ Add Audio</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-        <Text style={styles.saveBtnText}>Save Preferences</Text>
-      </TouchableOpacity>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: THEME.colors.background
+    backgroundColor: 'transparent'
   },
   content: {
-    padding: 20,
-    paddingBottom: 40
+    paddingHorizontal: 16,
+    paddingTop: 18,
+    paddingBottom: 112,
+    gap: 16
   },
-  header: {
-    marginBottom: 20
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
+  pageTitle: {
+    fontSize: 25,
+    fontWeight: '900',
+    letterSpacing: 0.5,
     color: THEME.colors.textPrimary
   },
-  subtitle: {
-    fontSize: 13,
-    color: THEME.colors.textSecondary,
-    marginTop: 4
-  },
-  card: {
-    backgroundColor: THEME.colors.cardBackground,
-    borderRadius: THEME.borderRadius.lg,
-    padding: 16,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: THEME.colors.cardBorder
+  sectionCard: {
+    gap: 12
   },
   cardHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8
+    justifyContent: 'space-between',
+    gap: 8
   },
   cardTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: THEME.colors.textPrimary,
-    marginBottom: 4
+    fontSize: 15,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
   },
-  cardDesc: {
-    fontSize: 13,
-    color: THEME.colors.textSecondary,
-    lineHeight: 18,
-    marginBottom: 12
-  },
-  cloudOptions: {
-    marginTop: 8
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: THEME.colors.textSecondary,
-    marginBottom: 6
-  },
-  pillRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap'
-  },
-  pill: {
-    backgroundColor: '#1e293b',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    marginRight: 8,
-    marginBottom: 6
-  },
-  pillActive: {
-    backgroundColor: THEME.colors.primary
-  },
-  pillText: {
+  cardSub: {
     fontSize: 12,
     color: THEME.colors.textSecondary,
-    fontWeight: '600'
+    marginTop: 2
   },
-  pillTextActive: {
-    color: '#020617',
-    fontWeight: 'bold'
-  },
-  input: {
-    backgroundColor: '#1e293b',
-    borderRadius: 8,
-    padding: 12,
-    color: THEME.colors.textPrimary,
-    borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
-    fontSize: 14
-  },
-  textArea: {
-    minHeight: 80,
-    textAlignVertical: 'top'
-  },
-  btnRow: {
+  presetGrid: {
     flexDirection: 'row',
-    justifyContent: 'space-between'
-  },
-  actionBtn: {
-    flex: 1,
-    backgroundColor: '#1e293b',
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginRight: 8,
-    borderWidth: 1,
-    borderColor: THEME.colors.primary
-  },
-  actionBtnText: {
-    color: THEME.colors.primary,
-    fontSize: 13,
-    fontWeight: 'bold'
-  },
-  statusPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6
-  },
-  statusOnline: {
-    backgroundColor: '#064e3b'
-  },
-  statusOffline: {
-    backgroundColor: '#450a0a'
-  },
-  statusIdle: {
-    backgroundColor: '#334155'
-  },
-  statusPillText: {
-    color: '#f8fafc',
-    fontSize: 11,
-    fontWeight: '700'
-  },
-  presetRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 8,
-    marginBottom: 8
+    gap: 8
   },
   presetBtn: {
     flex: 1,
-    backgroundColor: '#1e293b',
+    backgroundColor: THEME.colors.surfaceHigh,
     borderWidth: 1,
-    borderColor: '#334155',
-    paddingVertical: 8,
-    paddingHorizontal: 6,
-    borderRadius: 8,
-    alignItems: 'center'
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   presetBtnActive: {
-    borderColor: '#38bdf8',
-    backgroundColor: '#0c4a6e'
+    backgroundColor: THEME.colors.primary,
+    borderColor: THEME.colors.primary
   },
   presetBtnText: {
-    color: '#e2e8f0',
-    fontSize: 11,
-    fontWeight: '600'
-  },
-  testBtn: {
-    backgroundColor: '#0284c7',
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 6
-  },
-  testBtnText: {
-    color: '#ffffff',
     fontSize: 13,
-    fontWeight: '700'
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  presetBtnTextActive: {
+    color: THEME.colors.onPrimary
+  },
+  fieldGroup: {
+    gap: 6
+  },
+  fieldLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary,
+    letterSpacing: 0.3
+  },
+  monoInput: {
+    backgroundColor: THEME.colors.surfaceLow,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: THEME.colors.textPrimary,
+    fontFamily: MONO_FONT,
+    fontSize: 13
+  },
+  bodyInput: {
+    backgroundColor: THEME.colors.surfaceLow,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: THEME.colors.textPrimary,
+    fontSize: 13
+  },
+  textArea: {
+    minHeight: 74,
+    textAlignVertical: 'top'
   },
   pingResult: {
-    marginTop: 8,
+    fontFamily: MONO_FONT,
     fontSize: 12,
+    fontWeight: '700',
     textAlign: 'center'
   },
-  pingSuccess: {
-    color: '#34d399'
+  providerGrid: {
+    flexDirection: 'row',
+    gap: 8
   },
-  pingError: {
-    color: '#f87171'
+  providerChip: {
+    flex: 1,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
+    paddingVertical: 10,
+    alignItems: 'center'
   },
-  saveBtn: {
-    backgroundColor: THEME.colors.primary,
-    paddingVertical: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 10
+  providerChipActive: {
+    backgroundColor: THEME.colors.primaryContainer,
+    borderColor: THEME.colors.primaryBorder
   },
-  saveBtnText: {
-    color: '#020617',
-    fontSize: 16,
-    fontWeight: '900'
+  providerChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  providerChipTextActive: {
+    color: THEME.colors.onPrimaryContainer
   }
 });

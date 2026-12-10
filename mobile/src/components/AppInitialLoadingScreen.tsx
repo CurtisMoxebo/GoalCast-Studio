@@ -11,6 +11,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { THEME } from '../constants/theme';
+import { MONO_FONT } from './ui/FloodlightUI';
 
 const { width } = Dimensions.get('window');
 
@@ -137,66 +138,83 @@ export const AppInitialLoadingScreen: React.FC<AppInitialLoadingScreenProps> = (
     <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
       <StatusBar style="light" />
 
-      {/* Background Stadium Glow Elements */}
+      {/* Drifting Floodlight Ambient Orbs (Mockup 0) */}
       <Animated.View
         style={[
-          styles.ambientOrb,
+          styles.ambientOrbSuccess,
           {
             opacity: glowAnim,
-            transform: [{ scale: glowAnim.interpolate({ inputRange: [0.5, 1], outputRange: [0.9, 1.2] }) }]
+            transform: [{ scale: glowAnim.interpolate({ inputRange: [0.5, 1], outputRange: [0.95, 1.12] }) }]
           }
         ]}
       />
-      <View style={styles.ambientOrbSecondary} />
+      <Animated.View
+        style={[
+          styles.ambientOrbPrimary,
+          {
+            opacity: glowAnim,
+            transform: [{ scale: glowAnim.interpolate({ inputRange: [0.5, 1], outputRange: [1.08, 0.94] }) }]
+          }
+        ]}
+      />
+      <View style={styles.ambientOrbTertiary} />
 
-      {/* Main Brand Content */}
+      {/* Center Animated Glass Splash Icon (Mockup 0) */}
       <View style={styles.content}>
-        {/* App Icon with Glowing Ring */}
         <Animated.View
           style={[
-            styles.iconContainer,
+            styles.iconStage,
             {
-              transform: [{ scale: scaleAnim }]
+              transform: [
+                { scale: scaleAnim },
+                {
+                  translateY: glowAnim.interpolate({
+                    inputRange: [0.5, 1],
+                    outputRange: [0, -7]
+                  })
+                }
+              ]
             }
           ]}
         >
-          <Animated.View style={[styles.iconGlowRing, { opacity: pulseAnim }]} />
-          <Image
-            source={require('../../assets/icon.png')}
-            style={styles.logoImage}
-            resizeMode="cover"
+          <Animated.View
+            style={[
+              styles.haloRing,
+              {
+                opacity: pulseAnim,
+                transform: [
+                  {
+                    scale: pulseAnim.interpolate({
+                      inputRange: [0.4, 0.9],
+                      outputRange: [0.98, 1.07]
+                    })
+                  }
+                ]
+              }
+            ]}
           />
+          <View style={styles.glassIconFrame}>
+            <Image
+              source={require('../../assets/splash-icon.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
+          </View>
         </Animated.View>
+      </View>
 
-        {/* Brand Title */}
-        <View style={styles.titleRow}>
-          <Text style={styles.titleGoalCast}>GOALCAST</Text>
-          <Text style={styles.titleStudio}> STUDIO</Text>
-        </View>
-
-        {/* Subtitle Pill */}
-        <View style={styles.pillContainer}>
-          <Text style={styles.pillDot}>⚡</Text>
-          <Text style={styles.pillText}>AI FOOTBALL VIDEO & PREDICTION SUITE</Text>
-        </View>
-
-        {/* Startup Progress Area */}
+      {/* Bottom Floodlight Progress & Studio Status */}
+      <View style={styles.footer}>
         <View style={styles.progressSection}>
           <View style={styles.progressBarTrack}>
             <Animated.View style={[styles.progressBarFill, { width: progressBarWidth }]} />
           </View>
-
           <View style={styles.statusRow}>
             <Animated.View style={[styles.statusLiveDot, { opacity: pulseAnim }]} />
             <Text style={styles.statusText}>{STARTUP_STAGES[stageIndex]}</Text>
           </View>
         </View>
-      </View>
-
-      {/* Footer / Version */}
-      <View style={styles.footer}>
-        <Text style={styles.footerBrand}>POWERED BY DEEPMIND & GOALCAST AI</Text>
-        <Text style={styles.footerVersion}>v1.0.0 • Studio Edition</Text>
+        <Text style={styles.footerVersion}>GOALCAST STUDIO · v1.0.0</Text>
       </View>
     </Animated.View>
   );
@@ -204,118 +222,103 @@ export const AppInitialLoadingScreen: React.FC<AppInitialLoadingScreenProps> = (
 
 const styles = StyleSheet.create({
   container: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: '#020617',
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: THEME.colors.surface,
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 50,
+    paddingVertical: 52,
+    paddingHorizontal: 20,
     zIndex: 9999
   },
-  ambientOrb: {
+  ambientOrbSuccess: {
     position: 'absolute',
-    top: '25%',
-    width: width * 0.85,
-    height: width * 0.85,
-    borderRadius: (width * 0.85) / 2,
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-    filter: 'blur(40px)'
+    top: -80,
+    left: -70,
+    width: width * 0.8,
+    height: width * 0.8,
+    borderRadius: (width * 0.8) / 2,
+    backgroundColor: 'rgba(74, 222, 128, 0.12)'
   },
-  ambientOrbSecondary: {
+  ambientOrbPrimary: {
     position: 'absolute',
-    bottom: '15%',
-    width: width * 0.7,
-    height: width * 0.7,
-    borderRadius: (width * 0.7) / 2,
-    backgroundColor: 'rgba(14, 165, 233, 0.08)'
+    top: '32%',
+    right: -90,
+    width: width * 0.8,
+    height: width * 0.8,
+    borderRadius: (width * 0.8) / 2,
+    backgroundColor: 'rgba(243, 231, 0, 0.11)'
+  },
+  ambientOrbTertiary: {
+    position: 'absolute',
+    bottom: -80,
+    left: '20%',
+    width: width * 0.72,
+    height: width * 0.72,
+    borderRadius: (width * 0.72) / 2,
+    backgroundColor: 'rgba(134, 244, 244, 0.10)'
   },
   content: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    width: '100%',
-    paddingHorizontal: 28
+    width: '100%'
   },
-  iconContainer: {
-    width: 110,
-    height: 110,
-    borderRadius: 28,
+  iconStage: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 26,
     position: 'relative'
   },
-  iconGlowRing: {
+  haloRing: {
     position: 'absolute',
-    width: 126,
-    height: 126,
-    borderRadius: 36,
+    width: 224,
+    height: 224,
+    borderRadius: 30,
     borderWidth: 2,
-    borderColor: '#10b981',
-    backgroundColor: 'rgba(16, 185, 129, 0.18)'
+    borderColor: 'rgba(74, 222, 128, 0.4)'
   },
-  logoImage: {
-    width: 104,
-    height: 104,
+  glassIconFrame: {
+    width: 196,
+    height: 196,
     borderRadius: 24,
+    backgroundColor: THEME.colors.glass,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)'
-  },
-  titleRow: {
-    flexDirection: 'row',
+    borderColor: THEME.colors.hairline,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10
+    padding: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 16 },
+    shadowOpacity: 0.55,
+    shadowRadius: 28,
+    elevation: 16
   },
-  titleGoalCast: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: 1.5
-  },
-  titleStudio: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#10b981',
-    letterSpacing: 1.5
-  },
-  pillContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.25)',
-    marginBottom: 44
-  },
-  pillDot: {
-    fontSize: 12,
-    marginRight: 6
-  },
-  pillText: {
-    color: '#34d399',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1
+  logoImage: {
+    width: 168,
+    height: 168,
+    borderRadius: 18
   },
   progressSection: {
     width: '100%',
-    maxWidth: 320,
-    alignItems: 'center'
+    maxWidth: 280,
+    alignItems: 'center',
+    marginBottom: 14
   },
   progressBarTrack: {
     width: '100%',
     height: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 3,
+    backgroundColor: THEME.colors.surfaceHighest,
+    borderRadius: THEME.borderRadius.full,
     overflow: 'hidden',
-    marginBottom: 16
+    marginBottom: 12
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: '#10b981',
-    borderRadius: 3
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.borderRadius.full
   },
   statusRow: {
     flexDirection: 'row',
@@ -326,29 +329,25 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#10b981',
+    backgroundColor: THEME.colors.success,
     marginRight: 8
   },
   statusText: {
-    color: '#94a3b8',
-    fontSize: 13,
-    fontWeight: '500',
-    letterSpacing: 0.3
+    color: THEME.colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.2
   },
   footer: {
+    width: '100%',
     alignItems: 'center',
-    paddingBottom: 10
-  },
-  footerBrand: {
-    color: 'rgba(255, 255, 255, 0.25)',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    marginBottom: 4
+    paddingBottom: 8
   },
   footerVersion: {
-    color: 'rgba(255, 255, 255, 0.4)',
-    fontSize: 11,
-    fontWeight: '500'
+    fontFamily: MONO_FONT,
+    color: THEME.colors.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1
   }
 });

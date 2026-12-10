@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 import { THEME } from '../constants/theme';
 import { DEFAULT_SELECTED_SOCIAL_PLATFORMS } from '../constants/config';
+import { StudioButton, StatusBadge, MONO_FONT } from './ui/FloodlightUI';
 import * as FileSystem from 'expo-file-system/legacy';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
@@ -82,10 +83,12 @@ export const AVAILABLE_SOCIAL_PLATFORMS: SocialPlatformConfig[] = [
   }
 ];
 
-const VideoPlayerComponent: React.FC<{ videoUri: string; paused?: boolean }> = ({
-  videoUri,
-  paused = false
-}) => {
+const VideoPlayerComponent: React.FC<{
+  videoUri: string;
+  paused?: boolean;
+  isAccepted?: boolean;
+  videoType?: 'PREDICTION' | 'RECAP' | 'CORRECT_SCORE' | 'SIMULATION';
+}> = ({ videoUri, paused = false, isAccepted = false, videoType = 'PREDICTION' }) => {
   const player = useVideoPlayer(videoUri, (p) => {
     p.loop = true;
     p.play();
@@ -103,15 +106,40 @@ const VideoPlayerComponent: React.FC<{ videoUri: string; paused?: boolean }> = (
     }
   }, [paused, player]);
 
+  const badgeText = isAccepted
+    ? 'READY'
+    : videoType === 'SIMULATION'
+    ? '60S SIM'
+    : videoType === 'RECAP'
+    ? 'RECAP'
+    : videoType === 'CORRECT_SCORE'
+    ? 'EXACT SCORE'
+    : '9:16 REEL';
+
   return (
-    <View style={styles.videoPlayerWrapper}>
-      <VideoView
-        player={player}
-        style={styles.videoPlayer}
-        nativeControls={true}
-        contentFit="contain"
-        surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
-      />
+    <View style={styles.videoStage}>
+      <View
+        style={[
+          styles.videoFrame916,
+          isAccepted ? styles.videoFrameAccepted : styles.videoFramePreAccept
+        ]}
+      >
+        <VideoView
+          player={player}
+          style={styles.videoPlayer}
+          nativeControls={true}
+          contentFit="cover"
+          surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
+        />
+        {/* Top-left Broadcast Status Pill (Mockups 9 & 10) */}
+        <View pointerEvents="none" style={styles.videoTopOverlay}>
+          <View style={[styles.videoTagPill, isAccepted && styles.videoTagPillReady]}>
+            <Text style={[styles.videoTagText, isAccepted && styles.videoTagTextReady]}>
+              {badgeText}
+            </Text>
+          </View>
+        </View>
+      </View>
     </View>
   );
 };
@@ -149,6 +177,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const [progressMessage, setProgressMessage] = useState('Initiating video rendering...');
   const [isDownloadingVideo, setIsDownloadingVideo] = useState(false);
   const [isSavingToGallery, setIsSavingToGallery] = useState(false);
+  const [hasSavedToGallery, setHasSavedToGallery] = useState(false);
   const [isSharingVideo, setIsSharingVideo] = useState(false);
   const [isRendering, setIsRendering] = useState(true);
   const [localVideoUri, setLocalVideoUri] = useState<string | null>(null);
@@ -349,6 +378,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
         mediaType: 'video',
         label: 'Video'
       });
+      setHasSavedToGallery(true);
     } finally {
       setIsSavingToGallery(false);
     }
@@ -533,55 +563,87 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     }
   };
 
+  const getPlatformVisibilityTag = (platformId: string): { text: string; disabled: boolean } => {
+    if (!isPrivatePost) {
+      if (platformId === 'youtube_shorts') return { text: 'VISIBILITY: PUBLIC · SHORTS', disabled: false };
+      if (platformId === 'tiktok') return { text: 'VISIBILITY: PUBLIC FEED', disabled: false };
+      if (platformId === 'facebook_reels') return { text: 'VISIBILITY: PUBLIC PAGE REEL', disabled: false };
+      return { text: 'VISIBILITY: PUBLIC REEL', disabled: false };
+    }
+    if (platformId === 'youtube_shorts') return { text: 'VISIBILITY: PRIVATE', disabled: false };
+    if (platformId === 'tiktok') return { text: 'VISIBILITY: ONLY ME (SELF_ONLY)', disabled: false };
+    if (platformId === 'facebook_reels') return { text: 'SAVES AS PAGE DRAFT', disabled: false };
+    return { text: 'EXCLUDED: META API DOES NOT SUPPORT PRIVATE/DRAFT', disabled: true };
+  };
+
+  const completedPipelineCount = pipelineItems.filter(
+    (i) => i.status === 'SUCCESS' || i.status === 'SIMULATED' || i.status === 'FAILED'
+  ).length;
+
   return (
     <Modal visible={visible} animationType="slide" transparent={false} statusBarTranslucent={false} onRequestClose={handleCancelPress}>
       <View style={[styles.container, { paddingTop: modalTopInset }]}>
-        {/* Header with Return Home, Download Icon, and General Share Icon */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.headerIconBtn}
-            onPress={isAccepted ? onCancelled : handleCancelPress}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <Ionicons name="home-outline" size={24} color={THEME.colors.textPrimary} />
-          </TouchableOpacity>
-
-          <Text style={styles.title} numberOfLines={1}>
-            {isRendering ? 'Generating Video...' : isAccepted ? 'Ready to Share! 🚀' : 'Video Preview 🎬'}
-          </Text>
-
-          {localVideoUri && !isRendering ? (
-            <View style={styles.headerRightActions}>
-              <TouchableOpacity
-                style={styles.headerIconBtn}
-                onPress={handleDownloadVideo}
-                disabled={isSavingToGallery}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                {isSavingToGallery ? (
-                  <ActivityIndicator size="small" color={THEME.colors.primary} />
-                ) : (
-                  <Ionicons name="download-outline" size={24} color={THEME.colors.primary} />
-                )}
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.headerIconBtn}
-                onPress={handleGeneralShare}
-                disabled={isSharingVideo}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                {isSharingVideo ? (
-                  <ActivityIndicator size="small" color={THEME.colors.primary} />
-                ) : (
-                  <Ionicons name="share-social-outline" size={24} color={THEME.colors.primary} />
-                )}
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={styles.headerIconBtn} />
-          )}
+        {/* Ambient Floodlight Orbs (Mockups 9 & 10) */}
+        <View pointerEvents="none" style={styles.reviewAmbientLayer}>
+          <View
+            style={[
+              styles.reviewOrbTop,
+              isAccepted
+                ? { backgroundColor: 'rgba(74, 222, 128, 0.14)' }
+                : { backgroundColor: 'rgba(243, 231, 0, 0.13)' }
+            ]}
+          />
+          <View
+            style={[
+              styles.reviewOrbBottom,
+              isAccepted
+                ? { backgroundColor: 'rgba(243, 231, 0, 0.12)' }
+                : { backgroundColor: 'rgba(251, 191, 36, 0.10)' }
+            ]}
+          />
         </View>
+
+        {/* Header (Mockup 8, 9, 10 exact layout) */}
+        {isRendering ? (
+          <View style={styles.header}>
+            <TouchableOpacity
+              style={styles.headerIconBtn}
+              onPress={handleCancelPress}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="arrow-back" size={21} color={THEME.colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={styles.title} numberOfLines={1}>
+              RENDER PIPELINE
+            </Text>
+            <StatusBadge label="LIVE JOB" tone="tertiary" dot mono />
+          </View>
+        ) : (
+          <View style={styles.reviewHeader}>
+            {isAccepted ? (
+              <View style={styles.savedBadgePill}>
+                <Ionicons name="checkmark-circle" size={15} color={THEME.colors.onSuccessContainer} />
+                <Text style={styles.savedBadgeText}>Saved to History</Text>
+              </View>
+            ) : (
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.reviewHeadline} numberOfLines={1}>
+                  REVIEW RENDERED REEL
+                </Text>
+                <Text style={styles.reviewPreAcceptSub}>
+                  Pre-Accept · Not Saved Yet
+                </Text>
+              </View>
+            )}
+            <TouchableOpacity
+              style={styles.returnHomePill}
+              onPress={isAccepted ? onCancelled : handleCancelPress}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.returnHomePillText}>Return Home</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Content Area */}
         {isRendering ? (
@@ -590,25 +652,18 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             contentContainerStyle={styles.renderPipelineContainer}
             showsVerticalScrollIndicator={false}
           >
-            {/* Top Progress Summary Card */}
+            {/* Top Progress Summary Card (Mockup 8) */}
             <View style={styles.renderSummaryCard}>
-              <View style={styles.renderSummaryTopRow}>
-                <View style={styles.renderSummaryTitleRow}>
-                  <Ionicons name="videocam" size={20} color={THEME.colors.primary} style={{ marginRight: 8 }} />
-                  <Text style={styles.renderSummaryTitle}>Video Render Pipeline</Text>
-                </View>
-                <View style={styles.renderPercentBadge}>
-                  <Text style={styles.renderPercentBadgeText}>{progressPercent}%</Text>
-                </View>
+              <View style={styles.renderHeroWrap}>
+                <Text style={styles.renderHeroPercent}>{progressPercent}%</Text>
+                <Text style={styles.renderLiveStatusText} numberOfLines={2}>
+                  {progressMessage}
+                </Text>
               </View>
 
               <View style={styles.progressBarTrack}>
                 <View style={[styles.progressBarFill, { width: `${Math.max(4, progressPercent)}%` }]} />
               </View>
-
-              <Text style={styles.renderLiveStatusText} numberOfLines={2}>
-                {progressMessage}
-              </Text>
             </View>
 
             {/* Step-by-Step Progressive Pipeline */}
@@ -631,11 +686,11 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                           ]}
                         >
                           {isDone ? (
-                            <Ionicons name="checkmark" size={16} color="#020617" />
+                            <Ionicons name="checkmark" size={16} color={THEME.colors.onPrimary} />
                           ) : isActive ? (
                             <ActivityIndicator size="small" color={THEME.colors.primary} />
                           ) : (
-                            <Ionicons name={stage.icon as any} size={15} color="#64748b" />
+                            <Ionicons name={stage.icon as any} size={15} color={THEME.colors.textMuted} />
                           )}
                         </View>
                         {!isLast && (
@@ -681,7 +736,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                                 isActive && styles.renderStagePillTextActive
                               ]}
                             >
-                              {isDone ? 'Done' : isActive ? 'Running' : 'Queued'}
+                              {isDone ? 'DONE' : isActive ? `${progressPercent}%` : 'QUEUED'}
                             </Text>
                           </View>
                         </View>
@@ -700,73 +755,105 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 }
               )}
             </View>
+
+            <StudioButton
+              label="Cancel & Modify Settings"
+              variant="secondary"
+              onPress={handleModifyPress}
+              style={{ marginTop: 4 }}
+            />
           </ScrollView>
         ) : localVideoUri ? (
           <View style={styles.playerContainer}>
-            {/* Video Player */}
-            <VideoPlayerComponent videoUri={localVideoUri} paused={isSharingVideo} />
+            {/* Centered 9:16 Video Frame + 2-Column Utility Buttons (Mockups 9 & 10) */}
+            <View style={styles.reviewMainArea}>
+              <VideoPlayerComponent
+                videoUri={localVideoUri}
+                paused={isSharingVideo}
+                isAccepted={isAccepted}
+                videoType={videoType}
+              />
 
-            {/* Post-Accept View: Single Master Action Button */}
+              {/* 2-Column Download MP4 / Saved to Gallery + Native Share */}
+              <View style={styles.quickMediaRow}>
+                <StudioButton
+                  label={hasSavedToGallery ? 'Saved to Gallery' : 'Download MP4'}
+                  icon={hasSavedToGallery ? 'checkmark-done-outline' : 'download-outline'}
+                  variant="secondary"
+                  compact
+                  loading={isSavingToGallery}
+                  onPress={handleDownloadVideo}
+                  style={{ flex: 1 }}
+                />
+                <StudioButton
+                  label="Native Share"
+                  icon="share-outline"
+                  variant="secondary"
+                  compact
+                  loading={isSharingVideo}
+                  onPress={handleGeneralShare}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+
+            {/* Footer (Mockup 9 Pre-Accept / Mockup 10 Post-Accept) */}
             {isAccepted ? (
-              <View style={styles.socialShareArea}>
-                <TouchableOpacity
-                  style={styles.scheduleAllBtn}
-                  onPress={() => setIsPlatformPickerVisible(true)}
-                  activeOpacity={0.85}
+              <View style={styles.reviewFooter}>
+                <StudioButton
+                  label={
+                    scheduledPostTime
+                      ? 'Schedule to Social Platforms'
+                      : 'Publish to Social Platforms'
+                  }
+                  icon="cloud-upload-outline"
+                  variant="primary"
                   disabled={isPipelineRunning}
-                >
-                  <Ionicons name={scheduledPostTime ? "rocket" : "flash"} size={20} color="#020617" style={{ marginRight: 8 }} />
-                  <Text style={styles.scheduleAllBtnText}>
-                    {scheduledPostTime
-                      ? '🚀 Schedule Post to Social Media'
-                      : '⚡ Post to Social Media'}
-                  </Text>
-                </TouchableOpacity>
+                  onPress={() => setIsPlatformPickerVisible(true)}
+                />
               </View>
             ) : (
-              /* Pre-Accept Actions: Accept, Modify, Cancel */
-              <View style={styles.decisionActions}>
-                <TouchableOpacity
-                  style={styles.cancelBtn}
-                  onPress={handleCancelPress}
-                  disabled={isProcessingAction}
-                >
-                  <Text style={styles.cancelBtnText}>✕ Cancel</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.modifyBtn}
-                  onPress={handleModifyPress}
-                  disabled={isProcessingAction}
-                >
-                  <Text style={styles.modifyBtnText}>✏️ Modify</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.acceptBtn}
+              <View style={styles.reviewFooter}>
+                <StudioButton
+                  label={
+                    videoType === 'SIMULATION'
+                      ? 'Accept & Continue to Publish'
+                      : 'Accept & Save to History'
+                  }
+                  variant="primary"
+                  loading={isProcessingAction}
                   onPress={handleAcceptPress}
-                  disabled={isProcessingAction}
-                >
-                  {isProcessingAction ? (
-                    <ActivityIndicator color="#020617" />
-                  ) : (
-                    <Text style={styles.acceptBtnText}>✓ Accept</Text>
-                  )}
-                </TouchableOpacity>
+                />
+                <View style={styles.preAcceptSubRow}>
+                  <StudioButton
+                    label="Modify Settings"
+                    variant="secondary"
+                    compact
+                    disabled={isProcessingAction}
+                    onPress={handleModifyPress}
+                    style={{ flex: 1 }}
+                  />
+                  <StudioButton
+                    label="Discard Reel"
+                    variant="danger"
+                    compact
+                    disabled={isProcessingAction}
+                    onPress={handleCancelPress}
+                    style={{ flex: 1 }}
+                  />
+                </View>
               </View>
             )}
           </View>
         ) : (
           <View style={styles.loadingContainer}>
             <Text style={styles.errorText}>Video could not be loaded.</Text>
-            <TouchableOpacity style={styles.modifyBtn} onPress={handleModifyPress}>
-              <Text style={styles.modifyBtnText}>Go Back</Text>
-            </TouchableOpacity>
+            <StudioButton label="Go Back" variant="secondary" onPress={handleModifyPress} style={{ marginTop: 12 }} />
           </View>
         )}
       </View>
 
-      {/* Platform Selection Modal: user chooses which social media to post on (all selected by default) */}
+      {/* Platform Selection Modal (Mockup 11) */}
       <Modal
         visible={isPlatformPickerVisible}
         transparent={true}
@@ -778,79 +865,18 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             {/* Header */}
             <View style={styles.pickerHeader}>
               <View style={styles.pickerTitleRow}>
-                <Ionicons name="share-social" size={22} color={THEME.colors.primary} style={{ marginRight: 8 }} />
-                <Text style={styles.pickerTitle}>Post to Social Media</Text>
+                <Ionicons name="share-social" size={20} color={THEME.colors.primary} style={{ marginRight: 8 }} />
+                <Text style={styles.pickerTitle}>PUBLISH REEL</Text>
               </View>
               <TouchableOpacity
                 onPress={() => setIsPlatformPickerVisible(false)}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Ionicons name="close" size={24} color="#94a3b8" />
+                <Ionicons name="close" size={22} color={THEME.colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.pickerSubtitle}>
-              Choose which social media platforms you want to publish your prediction video to:
-            </Text>
-
-            {/* Quick Actions (Select All / Clear) */}
-            <View style={styles.pickerQuickActions}>
-              <Text style={styles.pickerCountBadge}>
-                {selectedPlatforms.length} of {AVAILABLE_SOCIAL_PLATFORMS.length} selected
-              </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  if (selectedPlatforms.length === AVAILABLE_SOCIAL_PLATFORMS.length) {
-                    setSelectedPlatforms([]);
-                  } else {
-                    setSelectedPlatforms(AVAILABLE_SOCIAL_PLATFORMS.map((p) => p.id));
-                  }
-                }}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              >
-                <Text style={styles.pickerSelectAllBtn}>
-                  {selectedPlatforms.length === AVAILABLE_SOCIAL_PLATFORMS.length ? 'Clear All' : 'Select All'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Platform Options List */}
-            <View style={styles.pickerList}>
-              {AVAILABLE_SOCIAL_PLATFORMS.map((platform) => {
-                const isSelected = selectedPlatforms.includes(platform.id);
-                return (
-                  <TouchableOpacity
-                    key={platform.id}
-                    style={[
-                      styles.pickerItemRow,
-                      isSelected && styles.pickerItemRowSelected
-                    ]}
-                    onPress={() => togglePlatform(platform.id)}
-                    activeOpacity={0.8}
-                  >
-                    <View style={[styles.pickerItemIconWrap, { backgroundColor: platform.color }]}>
-                      <Image source={platform.icon} style={styles.pickerItemIcon} resizeMode="contain" />
-                    </View>
-
-                    <View style={styles.pickerItemContent}>
-                      <Text style={styles.pickerItemTitle}>{platform.name}</Text>
-                      <Text style={styles.pickerItemSubtitle}>{platform.subtitle}</Text>
-                    </View>
-
-                    <View
-                      style={[
-                        styles.pickerCheckbox,
-                        isSelected && styles.pickerCheckboxSelected
-                      ]}
-                    >
-                      {isSelected && <Ionicons name="checkmark" size={16} color="#020617" />}
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* Private / Only Me Visibility Toggle */}
+            {/* Private / Only Me Visibility Card AT TOP (Mockup 11) */}
             <View
               style={[
                 styles.privateOptionRow,
@@ -861,13 +887,13 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 <Ionicons
                   name={isPrivatePost ? 'lock-closed' : 'lock-open-outline'}
                   size={18}
-                  color={isPrivatePost ? THEME.colors.primary : '#94a3b8'}
+                  color={isPrivatePost ? THEME.colors.primary : THEME.colors.textSecondary}
                 />
               </View>
               <View style={styles.privateOptionContent}>
-                <Text style={styles.privateOptionTitle}>Post as Private (Only Me)</Text>
+                <Text style={styles.privateOptionTitle}>Private ("Only Me") Mode</Text>
                 <Text style={styles.privateOptionSubtitle}>
-                  YouTube: Private · TikTok: Only Me · Facebook: Draft (IG unsupported)
+                  Publish privately for review before going public.
                 </Text>
               </View>
               <Switch
@@ -875,49 +901,127 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 onValueChange={(next) => {
                   setIsPrivatePost(next);
                   if (next) {
-                    // Instagram Graph API has no Private/Draft mode, so deselect it automatically
                     setSelectedPlatforms((curr) => curr.filter((id) => id !== 'instagram_reels'));
                   }
                 }}
-                trackColor={{ false: '#334155', true: 'rgba(16, 185, 129, 0.5)' }}
-                thumbColor={isPrivatePost ? THEME.colors.primary : '#94a3b8'}
+                trackColor={{ false: THEME.colors.surfaceHighest, true: THEME.colors.primaryContainer }}
+                thumbColor={isPrivatePost ? THEME.colors.primary : THEME.colors.textSecondary}
               />
+            </View>
+
+            {/* Quick Actions (Select All / Clear) */}
+            <View style={styles.pickerQuickActions}>
+              <Text style={styles.pickerCountBadge}>
+                {selectedPlatforms.length} OF {AVAILABLE_SOCIAL_PLATFORMS.length} SELECTED
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  const eligible = AVAILABLE_SOCIAL_PLATFORMS.filter(
+                    (p) => !(isPrivatePost && p.id === 'instagram_reels')
+                  ).map((p) => p.id);
+                  if (selectedPlatforms.length >= eligible.length) {
+                    setSelectedPlatforms([]);
+                  } else {
+                    setSelectedPlatforms(eligible);
+                  }
+                }}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <Text style={styles.pickerSelectAllBtn}>
+                  {selectedPlatforms.length >=
+                  AVAILABLE_SOCIAL_PLATFORMS.filter((p) => !(isPrivatePost && p.id === 'instagram_reels')).length
+                    ? 'Clear'
+                    : 'Select All'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Platform Options List with Dynamic Visibility Mono Tags */}
+            <View style={styles.pickerList}>
+              {AVAILABLE_SOCIAL_PLATFORMS.map((platform) => {
+                const isSelected = selectedPlatforms.includes(platform.id);
+                const vis = getPlatformVisibilityTag(platform.id);
+                return (
+                  <TouchableOpacity
+                    key={platform.id}
+                    style={[
+                      styles.pickerItemRow,
+                      isSelected && styles.pickerItemRowSelected,
+                      vis.disabled && { opacity: 0.45 }
+                    ]}
+                    onPress={() => {
+                      if (vis.disabled) return;
+                      togglePlatform(platform.id);
+                    }}
+                    disabled={vis.disabled}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.pickerItemIconWrap, { backgroundColor: platform.color }]}>
+                      <Image source={platform.icon} style={styles.pickerItemIcon} resizeMode="contain" />
+                    </View>
+
+                    <View style={styles.pickerItemContent}>
+                      <Text style={styles.pickerItemTitle}>{platform.name}</Text>
+                      <Text
+                        style={[
+                          styles.pickerVisibilityTag,
+                          vis.disabled
+                            ? { color: THEME.colors.error }
+                            : isPrivatePost
+                            ? { color: THEME.colors.primary }
+                            : { color: THEME.colors.textSecondary }
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {vis.text}
+                      </Text>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.pickerCheckbox,
+                        isSelected && styles.pickerCheckboxSelected
+                      ]}
+                    >
+                      {isSelected && <Ionicons name="checkmark" size={16} color={THEME.colors.onPrimary} />}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
             {/* Bottom Action Buttons */}
             <View style={styles.pickerActionsRow}>
-              <TouchableOpacity
-                style={styles.pickerCancelBtn}
+              <StudioButton
+                label="Cancel"
+                variant="secondary"
+                compact
                 onPress={() => setIsPlatformPickerVisible(false)}
-              >
-                <Text style={styles.pickerCancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.pickerConfirmBtn,
-                  selectedPlatforms.length === 0 && styles.pickerConfirmBtnDisabled
-                ]}
+                style={{ flex: 0.9 }}
+              />
+              <StudioButton
+                label={
+                  selectedPlatforms.length === 0
+                    ? 'Select at least 1'
+                    : scheduledPostTime
+                    ? `Schedule (${selectedPlatforms.length})`
+                    : `Publish to ${selectedPlatforms.length} Platform${selectedPlatforms.length === 1 ? '' : 's'}`
+                }
+                variant="primary"
+                compact
                 disabled={selectedPlatforms.length === 0}
                 onPress={() => {
                   setIsPlatformPickerVisible(false);
                   handleScheduleAll(selectedPlatforms);
                 }}
-              >
-                <Text style={styles.pickerConfirmBtnText}>
-                  {selectedPlatforms.length === 0
-                    ? 'Select at least 1'
-                    : scheduledPostTime
-                      ? `🚀 Schedule (${selectedPlatforms.length})`
-                      : `⚡ Publish Now (${selectedPlatforms.length})`}
-                </Text>
-              </TouchableOpacity>
+                style={{ flex: 1.6 }}
+              />
             </View>
           </View>
         </View>
       </Modal>
 
-      {/* Live Visual Social Pipeline Progress Modal */}
+      {/* Live Visual Social Pipeline Progress Modal (Mockup 12) */}
       <Modal
         visible={isPipelineModalVisible}
         transparent={true}
@@ -931,21 +1035,18 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             {/* Modal Header */}
             <View style={styles.pipelineHeader}>
               <View style={styles.pipelineTitleRow}>
-                <Ionicons name="rocket" size={22} color={THEME.colors.primary} style={{ marginRight: 8 }} />
-                <Text style={styles.pipelineTitle}>Social Media Publishing</Text>
+                <Ionicons name="rocket" size={20} color={THEME.colors.primary} style={{ marginRight: 8 }} />
+                <Text style={styles.pipelineTitle}>PUBLISHING PIPELINE</Text>
               </View>
-              {!isPipelineRunning && (
-                <TouchableOpacity
-                  onPress={() => setIsPipelineModalVisible(false)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <Ionicons name="close" size={24} color="#94a3b8" />
-                </TouchableOpacity>
-              )}
+              <StatusBadge
+                label={`${completedPipelineCount} / ${pipelineItems.length} DONE`}
+                tone={isPipelineRunning ? 'tertiary' : 'primary'}
+                mono
+              />
             </View>
 
             <Text style={styles.pipelineSubtitle}>
-              Executing sequential fail-safe publishing across selected platforms ({pipelineItems.length})
+              Sequential fail-safe dispatch across {pipelineItems.length} target platform{pipelineItems.length === 1 ? '' : 's'}
             </Text>
 
             {/* Platform Items List */}
@@ -957,8 +1058,18 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 const isSimulated = item.status === 'SIMULATED';
                 const isFailed = item.status === 'FAILED';
 
+                const borderColor = isSuccess
+                  ? THEME.colors.successBorder
+                  : isSimulated
+                  ? THEME.colors.warningBorder
+                  : isFailed
+                  ? THEME.colors.errorBorder
+                  : isInProgress
+                  ? THEME.colors.tertiaryBorder
+                  : THEME.colors.hairline;
+
                 return (
-                  <View key={item.platform} style={styles.pipelineItemRow}>
+                  <View key={item.platform} style={[styles.pipelineItemRow, { borderColor }]}>
                     {/* Platform Icon Badge */}
                     <View style={[styles.pipelineIconWrap, { backgroundColor: item.color }]}>
                       <Image source={item.icon} style={styles.pipelineIconImg} resizeMode="contain" />
@@ -968,22 +1079,22 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                     <View style={styles.pipelineItemContent}>
                       <Text style={styles.pipelineItemName}>{item.name}</Text>
                       {isPending && <Text style={styles.pipelineStatusPending}>Waiting in queue...</Text>}
-                      {isInProgress && <Text style={styles.pipelineStatusInProgress}>Uploading &amp; Scheduling...</Text>}
+                      {isInProgress && <Text style={styles.pipelineStatusInProgress}>Uploading &amp; Publishing...</Text>}
                       {isSuccess && (
                         <Text style={styles.pipelineStatusSuccess}>
                           {item.remoteUrl && !item.remoteUrl.includes('scheduled_')
-                            ? `✅ Published Live ${item.remotePostId ? `(#${item.remotePostId.substring(0, 8)})` : ''}`
-                            : `📅 Staged & Scheduled ${item.remotePostId ? `(#${item.remotePostId.substring(0, 8)})` : ''}`}
+                            ? `Published Live ${item.remotePostId ? `(#${item.remotePostId.substring(0, 8)})` : ''}`
+                            : `Staged & Scheduled ${item.remotePostId ? `(#${item.remotePostId.substring(0, 8)})` : ''}`}
                         </Text>
                       )}
                       {isSimulated && (
                         <Text style={styles.pipelineStatusSimulated} numberOfLines={2}>
-                          ⚠️ Simulated (Missing API keys in .env)
+                          Simulated (Missing API keys in .env)
                         </Text>
                       )}
                       {isFailed && (
                         <Text style={styles.pipelineStatusFailed} numberOfLines={2}>
-                          ❌ {item.error || 'Failed to publish'}
+                          {item.error || 'Failed to publish'}
                         </Text>
                       )}
                     </View>
@@ -991,22 +1102,29 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                     {/* Action / State Right Indicator */}
                     <View style={styles.pipelineStatusRight}>
                       {isInProgress && <ActivityIndicator size="small" color={THEME.colors.primary} />}
-                      {isPending && <Ionicons name="time-outline" size={20} color="#64748b" />}
+                      {isPending && <Ionicons name="time-outline" size={20} color={THEME.colors.textMuted} />}
                       {isSuccess && item.remoteUrl && !item.remoteUrl.includes('scheduled_') && (
                         <TouchableOpacity
                           style={styles.viewPostBtn}
                           onPress={() => handleViewRemotePost(item)}
                         >
-                          <Text style={styles.viewPostBtnText}>View ↗</Text>
+                          <Text style={styles.viewPostBtnText}>View Post ↗</Text>
                         </TouchableOpacity>
                       )}
                       {isSuccess && (!item.remoteUrl || item.remoteUrl.includes('scheduled_')) && (
-                        <Ionicons name="time-outline" size={22} color="#10b981" />
+                        <Ionicons name="checkmark-circle" size={22} color={THEME.colors.success} />
                       )}
                       {isSimulated && (
-                        <Ionicons name="alert-circle-outline" size={22} color="#f59e0b" />
+                        <Ionicons name="alert-circle-outline" size={22} color={THEME.colors.warning} />
                       )}
-                      {isFailed && <Ionicons name="alert-circle" size={22} color="#ef4444" />}
+                      {isFailed && !isPipelineRunning && (
+                        <TouchableOpacity
+                          style={styles.retryPlatformBtn}
+                          onPress={() => handleScheduleAll([item.platform])}
+                        >
+                          <Text style={styles.retryPlatformBtnText}>Retry</Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   </View>
                 );
@@ -1027,15 +1145,14 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 
             {/* Bottom Dismiss Button */}
             {!isPipelineRunning ? (
-              <TouchableOpacity
-                style={styles.pipelineDoneBtn}
+              <StudioButton
+                label="Done · Return to Studio"
+                variant="primary"
                 onPress={() => setIsPipelineModalVisible(false)}
-              >
-                <Text style={styles.pipelineDoneBtnText}>Done</Text>
-              </TouchableOpacity>
+              />
             ) : (
               <View style={styles.pipelineRunningNotice}>
-                <ActivityIndicator size="small" color="#94a3b8" style={{ marginRight: 8 }} />
+                <ActivityIndicator size="small" color={THEME.colors.tertiary} style={{ marginRight: 8 }} />
                 <Text style={styles.pipelineRunningNoticeText}>Publishing in progress (Fail-safe active)...</Text>
               </View>
             )}
@@ -1101,16 +1218,18 @@ const styles = StyleSheet.create({
   },
   progressBarTrack: {
     width: '100%',
-    height: 8,
-    backgroundColor: '#1e293b',
-    borderRadius: 4,
+    height: 10,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderRadius: THEME.borderRadius.full,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairlineSubtle,
     marginTop: 12,
     overflow: 'hidden'
   },
   progressBarFill: {
     height: '100%',
     backgroundColor: THEME.colors.primary,
-    borderRadius: 4
+    borderRadius: THEME.borderRadius.full
   },
   renderPipelineScroll: {
     flex: 1
@@ -1122,11 +1241,11 @@ const styles = StyleSheet.create({
     gap: 14
   },
   renderSummaryCard: {
-    backgroundColor: THEME.colors.cardBackground,
-    borderRadius: 18,
-    padding: 16,
+    backgroundColor: THEME.colors.glass,
+    borderRadius: THEME.borderRadius.lg,
+    padding: 18,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder
+    borderColor: THEME.colors.hairline
   },
   renderSummaryTopRow: {
     flexDirection: 'row',
@@ -1139,20 +1258,20 @@ const styles = StyleSheet.create({
   },
   renderSummaryTitle: {
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '800',
     color: THEME.colors.textPrimary
   },
   renderPercentBadge: {
-    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    backgroundColor: THEME.colors.primarySoft,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.45)',
+    borderColor: THEME.colors.primaryBorder,
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 12
+    borderRadius: THEME.borderRadius.full
   },
   renderPercentBadgeText: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '900',
     color: THEME.colors.primary
   },
   renderLiveStatusText: {
@@ -1288,11 +1407,7 @@ const styles = StyleSheet.create({
   videoPlayer: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#000000',
-    borderRadius: 20,
-    overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: '#1e293b'
+    backgroundColor: '#0C0E0F'
   },
   decisionActions: {
     flexDirection: 'row',
@@ -1708,23 +1823,23 @@ const styles = StyleSheet.create({
   privateOptionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0f172a',
+    backgroundColor: THEME.colors.surfaceLow,
     borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 12,
+    borderColor: THEME.colors.hairline,
+    borderRadius: THEME.borderRadius.md,
     paddingHorizontal: 12,
     paddingVertical: 10,
     marginBottom: 14
   },
   privateOptionRowActive: {
-    borderColor: THEME.colors.primary,
-    backgroundColor: 'rgba(16, 185, 129, 0.1)'
+    borderColor: THEME.colors.primaryBorder,
+    backgroundColor: THEME.colors.primarySoft
   },
   privateOptionIconWrap: {
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: '#1e293b',
+    backgroundColor: THEME.colors.surfaceHigh,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10
@@ -1774,8 +1889,200 @@ const styles = StyleSheet.create({
     backgroundColor: '#334155'
   },
   pickerConfirmBtnText: {
-    color: '#020617',
+    color: THEME.colors.onPrimary,
     fontSize: 14,
     fontWeight: '900'
+  },
+  returnHomePill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: THEME.borderRadius.full,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline
+  },
+  returnHomePillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  renderHeroWrap: {
+    alignItems: 'center',
+    marginBottom: 8
+  },
+  renderHeroPercent: {
+    fontFamily: MONO_FONT,
+    fontSize: 44,
+    fontWeight: '900',
+    color: THEME.colors.primary,
+    letterSpacing: -1
+  },
+  quickMediaRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+    marginBottom: 4
+  },
+  preAcceptFooter: {
+    width: '100%',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 14,
+    gap: 8
+  },
+  preAcceptSubRow: {
+    flexDirection: 'row',
+    gap: 10
+  },
+  pickerVisibilityTag: {
+    fontFamily: MONO_FONT,
+    fontSize: 10,
+    fontWeight: '700',
+    marginTop: 2
+  },
+  retryPlatformBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: THEME.borderRadius.sm,
+    backgroundColor: THEME.colors.errorContainer,
+    borderWidth: 1,
+    borderColor: THEME.colors.errorBorder
+  },
+  retryPlatformBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: THEME.colors.onErrorContainer
+  },
+  reviewAmbientLayer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    overflow: 'hidden'
+  },
+  reviewOrbTop: {
+    position: 'absolute',
+    top: -64,
+    left: '28%',
+    width: 260,
+    height: 260,
+    borderRadius: 130
+  },
+  reviewOrbBottom: {
+    position: 'absolute',
+    bottom: '22%',
+    right: -64,
+    width: 240,
+    height: 240,
+    borderRadius: 120
+  },
+  reviewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 12,
+    gap: 10
+  },
+  reviewHeadline: {
+    fontSize: 21,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+    color: THEME.colors.textPrimary
+  },
+  reviewPreAcceptSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: THEME.colors.warning,
+    marginTop: 2
+  },
+  savedBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: THEME.colors.successContainer,
+    borderWidth: 1,
+    borderColor: THEME.colors.successBorder,
+    borderRadius: THEME.borderRadius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 5
+  },
+  savedBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: THEME.colors.onSuccessContainer
+  },
+  reviewMainArea: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    gap: 14
+  },
+  videoStage: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4
+  },
+  videoFrame916: {
+    aspectRatio: 9 / 16,
+    height: '100%',
+    maxHeight: 460,
+    maxWidth: 260,
+    borderRadius: 20,
+    overflow: 'hidden',
+    backgroundColor: THEME.colors.surfaceLowest,
+    borderWidth: 1.5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.55,
+    shadowRadius: 24,
+    elevation: 16
+  },
+  videoFramePreAccept: {
+    borderColor: 'rgba(226, 226, 227, 0.22)'
+  },
+  videoFrameAccepted: {
+    borderColor: THEME.colors.successBorder
+  },
+  videoTopOverlay: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  videoTagPill: {
+    backgroundColor: THEME.colors.primary,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: THEME.borderRadius.full
+  },
+  videoTagPillReady: {
+    backgroundColor: THEME.colors.success
+  },
+  videoTagText: {
+    fontFamily: MONO_FONT,
+    fontSize: 10,
+    fontWeight: '800',
+    color: THEME.colors.onPrimary,
+    letterSpacing: 0.3
+  },
+  videoTagTextReady: {
+    color: THEME.colors.onSuccess
+  },
+  reviewFooter: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 14,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.hairlineSubtle,
+    gap: 10
   }
 });
