@@ -13,6 +13,7 @@ import {
   Linking,
   Modal,
   Pressable,
+  Switch,
   Keyboard,
   KeyboardAvoidingView,
   Platform
@@ -137,6 +138,20 @@ export const PostScreen: React.FC = () => {
 
   const [platforms, setPlatforms] = useState<DirectPostPlatform[]>(DEFAULT_DIRECT_PLATFORMS);
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(['whatsapp', 'telegram']);
+  const [referenceLastPost, setReferenceLastPost] = useState(false);
+  const [lastPosts, setLastPosts] = useState<
+    Record<
+      string,
+      {
+        platform: string;
+        remotePostId?: string;
+        remoteUrl?: string;
+        previewText: string;
+        mediaType: 'text' | 'photo' | 'video';
+        postedAt: string;
+      }
+    >
+  >({});
 
   const scrollViewRef = useRef<any>(null);
   const isDescFocusedRef = useRef<boolean>(false);
@@ -202,7 +217,11 @@ export const PostScreen: React.FC = () => {
     mobileApi
       .fetchDirectPostPlatforms()
       .then((res) => {
-        if (!mounted || !Array.isArray(res.platforms) || res.platforms.length === 0) return;
+        if (!mounted) return;
+        if (res.lastPosts && typeof res.lastPosts === 'object') {
+          setLastPosts(res.lastPosts);
+        }
+        if (!Array.isArray(res.platforms) || res.platforms.length === 0) return;
         setPlatforms(res.platforms);
         setSelectedPlatforms((prev) => {
           const validIds = res.platforms.map((p) => p.id);
@@ -389,6 +408,7 @@ export const PostScreen: React.FC = () => {
     triggerHaptic();
     setSelectedMedia(null);
     setDescription(DIRECT_POST_DESCRIPTION_TEMPLATES[0].content);
+    setReferenceLastPost(false);
     setOutcomes([]);
   };
 
@@ -447,8 +467,13 @@ export const PostScreen: React.FC = () => {
             mediaToken,
             mediaType: effectiveMediaType,
             description: trimmedDesc,
-            platforms: [platformId]
+            platforms: [platformId],
+            referenceLastPost
           });
+
+          if (res.lastPosts && typeof res.lastPosts === 'object') {
+            setLastPosts(res.lastPosts);
+          }
 
           const matched = res.results?.find((r) => r.platform === platformId);
           if (matched) {
@@ -781,7 +806,61 @@ export const PostScreen: React.FC = () => {
           />
         </View>
 
-        {/* 5. Primary Publish CTA (Mockup 16) */}
+        {/* 5. Reference Last Post Toggle */}
+        {(() => {
+          const matchingLastPosts = selectedPlatforms
+            .map((id) => lastPosts[id])
+            .filter(Boolean);
+          const hasLastPost = matchingLastPosts.length > 0;
+          const latestPreview = matchingLastPosts[0]?.previewText;
+          return (
+            <GlassCard
+              variant={referenceLastPost && hasLastPost ? 'primary' : 'default'}
+              style={styles.referenceLastCard}
+            >
+              <View style={styles.referenceLastLeft}>
+                <View style={styles.referenceLastIcon}>
+                  <Ionicons
+                    name="return-up-back"
+                    size={17}
+                    color={
+                      referenceLastPost && hasLastPost
+                        ? THEME.colors.primary
+                        : THEME.colors.textSecondary
+                    }
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.referenceLastTitle}>Reference Last Post</Text>
+                  <Text style={styles.referenceLastSub} numberOfLines={1}>
+                    {hasLastPost
+                      ? `Last: “${latestPreview || 'Previous broadcast'}”`
+                      : 'No previous broadcast recorded yet'}
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={referenceLastPost && hasLastPost}
+                disabled={!hasLastPost || isPublishing}
+                onValueChange={(next) => {
+                  triggerHaptic();
+                  setReferenceLastPost(next);
+                }}
+                trackColor={{
+                  false: THEME.colors.surfaceHighest,
+                  true: THEME.colors.primaryContainer
+                }}
+                thumbColor={
+                  referenceLastPost && hasLastPost
+                    ? THEME.colors.primary
+                    : THEME.colors.textSecondary
+                }
+              />
+            </GlassCard>
+          );
+        })()}
+
+        {/* 6. Primary Publish CTA (Mockup 16) */}
         <StudioButton
           label={
             isPublishing
@@ -1643,5 +1722,40 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: THEME.colors.hairlineSubtle,
     backgroundColor: THEME.colors.background
+  },
+  referenceLastCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 14
+  },
+  referenceLastLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1
+  },
+  referenceLastIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  referenceLastTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.textPrimary
+  },
+  referenceLastSub: {
+    fontSize: 11,
+    color: THEME.colors.textSecondary,
+    marginTop: 2
   }
 });

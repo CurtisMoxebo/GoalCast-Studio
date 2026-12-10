@@ -9,11 +9,18 @@ export interface DirectPostPlatformMeta {
   configured: boolean;
 }
 
+export interface DirectPostReference {
+  remotePostId?: string;
+  remoteUrl?: string;
+  previewText?: string;
+}
+
 export interface DirectPostPayload {
   mediaType: DirectMediaType;
   mediaPath?: string;
   filename?: string;
   description: string;
+  replyToPost?: DirectPostReference;
 }
 
 export interface DirectPostResult {

@@ -68,6 +68,35 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
     return undefined;
   }
 
+  private buildWhatsAppPostUrl(data: any): string | undefined {
+    const inviteBase = process.env.WHATSAPP_CHANNEL_INVITE_URL?.trim().replace(/\/+$/, '');
+    if (!inviteBase) return undefined;
+    const rawServerId =
+      data?.server_id ??
+      data?._data?.server_id ??
+      data?._data?.serverId ??
+      data?.serverId;
+    if (rawServerId !== undefined && rawServerId !== null && String(rawServerId).trim()) {
+      return `${inviteBase}/${String(rawServerId).trim()}`;
+    }
+    return inviteBase;
+  }
+
+  private appendReferenceFooter(text: string, payload: DirectPostPayload): string {
+    const ref = payload.replyToPost;
+    if (!ref) return text;
+    let footer = '';
+    if (ref.remoteUrl) {
+      footer = `↩️ Previous post: ${ref.remoteUrl}`;
+    } else if (ref.previewText) {
+      const clean = ref.previewText.replace(/\s+/g, ' ').trim();
+      const short = clean.length > 70 ? `${clean.slice(0, 67)}...` : clean;
+      footer = `↩️ Re: "${short}"`;
+    }
+    if (!footer) return text;
+    return text ? `${text}\n\n${footer}` : footer;
+  }
+
   async publish(payload: DirectPostPayload): Promise<DirectPostResult> {
     const rawBaseUrl = process.env.WAHA_API_URL?.trim();
     const rawChannelId = process.env.WHATSAPP_CHANNEL_ID?.trim();
@@ -90,8 +119,8 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
 
     // 1. Text-only broadcast
     if (payload.mediaType === 'text' || !payload.mediaPath) {
-      const text = (payload.description || '').trim();
-      if (!text) {
+      const rawText = (payload.description || '').trim();
+      if (!rawText) {
         return {
           platform: this.id,
           platformName: this.name,
@@ -99,6 +128,7 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
           error: 'Please enter a text description to post.'
         };
       }
+      const text = this.appendReferenceFooter(rawText, payload);
 
       try {
         console.log(`[WhatsAppDirect] 📤 Sending text message to WhatsApp channel "${chatId}"...`);
@@ -126,7 +156,7 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
         }
 
         const remotePostId = this.extractMessageId(data);
-        const remoteUrl = process.env.WHATSAPP_CHANNEL_INVITE_URL?.trim() || undefined;
+        const remoteUrl = this.buildWhatsAppPostUrl(data);
         console.log(
           `[WhatsAppDirect] ✅ Text posted to WhatsApp channel! Message ID: ${remotePostId || 'ok'}`
         );
@@ -164,7 +194,7 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
         payload.filename || (payload.mediaType === 'video' ? 'video.mp4' : 'photo.jpg');
       const mimeType = this.resolveMimeType(effectiveFilename, payload.mediaType);
       const base64Data = fileBuffer.toString('base64');
-      const caption = (payload.description || '').trim();
+      const caption = this.appendReferenceFooter((payload.description || '').trim(), payload);
 
       const endpoint = payload.mediaType === 'video' ? 'sendVideo' : 'sendImage';
       const apiUrl = `${baseUrl}/api/${endpoint}`;
@@ -202,7 +232,7 @@ export class WhatsAppDirectPublisher implements IDirectPostPublisher {
       }
 
       const remotePostId = this.extractMessageId(data);
-      const remoteUrl = process.env.WHATSAPP_CHANNEL_INVITE_URL?.trim() || undefined;
+      const remoteUrl = this.buildWhatsAppPostUrl(data);
       console.log(
         `[WhatsAppDirect] ✅ ${payload.mediaType} posted to WhatsApp channel! Message ID: ${remotePostId || 'ok'}`
       );

@@ -69,15 +69,27 @@ export class TelegramDirectPublisher implements IDirectPostPublisher {
         };
       }
 
+      const replyToId = payload.replyToPost?.remotePostId
+        ? Number(payload.replyToPost.remotePostId)
+        : NaN;
+      const hasValidReplyId = Number.isInteger(replyToId) && replyToId > 0;
+
       try {
-        console.log(`[TelegramDirect] 📤 Sending text message to Telegram chat "${chatId}"...`);
+        console.log(
+          `[TelegramDirect] 📤 Sending text message to Telegram chat "${chatId}"${hasValidReplyId ? ` (replying to #${replyToId})` : ''}...`
+        );
+        const bodyPayload: Record<string, any> = {
+          chat_id: chatId,
+          text
+        };
+        if (hasValidReplyId) {
+          bodyPayload.reply_to_message_id = replyToId;
+          bodyPayload.allow_sending_without_reply = true;
+        }
         const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: chatId,
-            text
-          })
+          body: JSON.stringify(bodyPayload)
         });
 
         const data: any = await response.json().catch(() => ({}));
@@ -141,6 +153,13 @@ export class TelegramDirectPublisher implements IDirectPostPublisher {
       form.append(fieldName, blob, effectiveFilename);
       if (photoCaption) {
         form.append('caption', photoCaption);
+      }
+      const replyToId = payload.replyToPost?.remotePostId
+        ? Number(payload.replyToPost.remotePostId)
+        : NaN;
+      if (Number.isInteger(replyToId) && replyToId > 0) {
+        form.append('reply_to_message_id', String(replyToId));
+        form.append('allow_sending_without_reply', 'true');
       }
 
       const apiUrl = `https://api.telegram.org/bot${token}/${endpoint}`;

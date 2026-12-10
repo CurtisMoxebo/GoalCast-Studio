@@ -309,6 +309,14 @@ export class MobileApiService {
       supportedMediaTypes: ('text' | 'photo' | 'video')[];
       configured: boolean;
     }>;
+    lastPosts?: Record<string, {
+      platform: string;
+      remotePostId?: string;
+      remoteUrl?: string;
+      previewText: string;
+      mediaType: 'text' | 'photo' | 'video';
+      postedAt: string;
+    }>;
   }> {
     const res = await fetch(`${this.baseUrl}/api/direct-post/platforms`);
     if (!res.ok) throw new Error('Failed to load social platforms');
@@ -395,6 +403,7 @@ export class MobileApiService {
     mediaType: 'text' | 'photo' | 'video';
     description: string;
     platforms: string[];
+    referenceLastPost?: boolean;
   }): Promise<{
     success: boolean;
     results: Array<{
@@ -404,6 +413,14 @@ export class MobileApiService {
       remotePostId?: string;
       remoteUrl?: string;
       error?: string;
+    }>;
+    lastPosts?: Record<string, {
+      platform: string;
+      remotePostId?: string;
+      remoteUrl?: string;
+      previewText: string;
+      mediaType: 'text' | 'photo' | 'video';
+      postedAt: string;
     }>;
   }> {
     const res = await fetch(`${this.baseUrl}/api/direct-post/publish`, {

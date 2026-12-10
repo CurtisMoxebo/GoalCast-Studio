@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { directPostRegistry } from '../services/directPost/directPostRegistry';
+import { lastDirectPostStore } from '../services/directPost/lastPostStore';
 import { DirectMediaType, DirectPostResult } from '../services/directPost/types';
 
 const router = Router();
@@ -25,7 +26,8 @@ function getDirectPostUploadsDir(): string {
 router.get('/platforms', (_req: Request, res: Response): void => {
   res.json({
     enabledMediaTypes: ['text', 'photo', 'video'] as DirectMediaType[],
-    platforms: directPostRegistry.getPlatformMetadata()
+    platforms: directPostRegistry.getPlatformMetadata(),
+    lastPosts: lastDirectPostStore.getAll()
   });
 });
 
@@ -118,7 +120,7 @@ router.post('/upload', (req: Request, res: Response): void => {
  * Publishes text-only, photo (+ optional description), or future video across selected platforms.
  */
 router.post('/publish', async (req: Request, res: Response): Promise<void> => {
-  const { mediaToken, mediaType, description = '', platforms } = req.body || {};
+  const { mediaToken, mediaType, description = '', platforms, referenceLastPost = false } = req.body || {};
   const trimmedDesc = String(description || '').trim();
 
   let effectiveMediaType: DirectMediaType = mediaToken ? (mediaType || 'photo') : 'text';
@@ -176,19 +178,41 @@ router.post('/publish', async (req: Request, res: Response): Promise<void> => {
       continue;
     }
 
+    const previousPost = referenceLastPost ? lastDirectPostStore.get(publisher.id) : undefined;
     const outcome = await publisher.publish({
       mediaType: effectiveMediaType,
       mediaPath,
       filename: safeToken,
-      description: trimmedDesc
+      description: trimmedDesc,
+      replyToPost: previousPost
+        ? {
+            remotePostId: previousPost.remotePostId,
+            remoteUrl: previousPost.remoteUrl,
+            previewText: previousPost.previewText
+          }
+        : undefined
     });
     results.push(outcome);
+
+    if (outcome.status === 'SUCCESS') {
+      const previewSource = trimmedDesc || (effectiveMediaType === 'video' ? 'Video post' : 'Photo post');
+      const previewText = previewSource.replace(/\s+/g, ' ').slice(0, 90);
+      lastDirectPostStore.set({
+        platform: publisher.id,
+        remotePostId: outcome.remotePostId,
+        remoteUrl: outcome.remoteUrl,
+        previewText,
+        mediaType: effectiveMediaType,
+        postedAt: new Date().toISOString()
+      });
+    }
   }
 
   const allSucceeded = results.length > 0 && results.every((r) => r.status === 'SUCCESS');
   res.status(200).json({
     success: allSucceeded,
-    results
+    results,
+    lastPosts: lastDirectPostStore.getAll()
   });
 });
 
