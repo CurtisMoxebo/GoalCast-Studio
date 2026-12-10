@@ -21,6 +21,97 @@ export class TikTokPublisher implements ISocialPublisher {
     return '';
   }
 
+  private getRefreshToken(): string {
+    if (process.env.TIKTOK_REFRESH_TOKEN) return process.env.TIKTOK_REFRESH_TOKEN;
+    try {
+      const tokensPath = path.join(process.cwd(), 'social_tokens.json');
+      if (fs.existsSync(tokensPath)) {
+        const data = JSON.parse(fs.readFileSync(tokensPath, 'utf8'));
+        if (data.tiktok?.refreshToken) return data.tiktok.refreshToken;
+      }
+    } catch {
+      // ignore
+    }
+    return '';
+  }
+
+  /**
+   * Exchanges a long-lived TikTok refresh_token (valid 365 days) for a fresh 24h access_token.
+   */
+  private async refreshAccessToken(log: (msg: string) => void): Promise<string | null> {
+    const clientKey = (process.env.TIKTOK_CLIENT_KEY || '').trim();
+    const clientSecret = (process.env.TIKTOK_CLIENT_SECRET || '').trim();
+    const refreshToken = this.getRefreshToken().trim();
+    if (!clientKey || !clientSecret || !refreshToken) {
+      return null;
+    }
+
+    try {
+      log('[TikTok] 🔄 Refreshing expired TikTok access token using TIKTOK_REFRESH_TOKEN...');
+      const res = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Cache-Control': 'no-cache'
+        },
+        body: new URLSearchParams({
+          client_key: clientKey,
+          client_secret: clientSecret,
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken
+        })
+      });
+
+      const data = (await res.json().catch(() => ({}))) as any;
+      const newAccess = data?.data?.access_token || data?.access_token;
+      const newRefresh = data?.data?.refresh_token || data?.refresh_token;
+
+      if (!res.ok || !newAccess) {
+        log(`[TikTok] ⚠️ Token refresh failed (${res.status}): ${JSON.stringify(data)}`);
+        return null;
+      }
+
+      process.env.TIKTOK_ACCESS_TOKEN = newAccess;
+      if (newRefresh) {
+        process.env.TIKTOK_REFRESH_TOKEN = newRefresh;
+      }
+
+      // Persist refreshed tokens to .env and social_tokens.json so they survive restarts
+      try {
+        const envPath = path.join(process.cwd(), '.env');
+        if (fs.existsSync(envPath)) {
+          let envContent = fs.readFileSync(envPath, 'utf8');
+          const upsert = (k: string, v: string) => {
+            const rx = new RegExp(`^${k}=.*$`, 'm');
+            envContent = rx.test(envContent)
+              ? envContent.replace(rx, `${k}=${v}`)
+              : `${envContent.replace(/\s*$/, '')}\n${k}=${v}\n`;
+          };
+          upsert('TIKTOK_ACCESS_TOKEN', newAccess);
+          if (newRefresh) upsert('TIKTOK_REFRESH_TOKEN', newRefresh);
+          fs.writeFileSync(envPath, envContent, 'utf8');
+        }
+      } catch {}
+
+      try {
+        const tokensPath = path.join(process.cwd(), 'social_tokens.json');
+        const existing = fs.existsSync(tokensPath) ? JSON.parse(fs.readFileSync(tokensPath, 'utf8')) : {};
+        existing.tiktok = {
+          accessToken: newAccess,
+          refreshToken: newRefresh || refreshToken,
+          savedAt: new Date().toISOString()
+        };
+        fs.writeFileSync(tokensPath, JSON.stringify(existing, null, 2));
+      } catch {}
+
+      log('[TikTok] ✅ Successfully refreshed TikTok access token automatically!');
+      return newAccess;
+    } catch (err: any) {
+      log(`[TikTok] ⚠️ Token refresh error: ${err?.message || err}`);
+      return null;
+    }
+  }
+
   public async publish(options: PublishOptions): Promise<PublishResult> {
     const logs: string[] = [];
     const log = (msg: string) => {
@@ -140,7 +231,7 @@ export class TikTokPublisher implements ISocialPublisher {
           body: JSON.stringify({
             post_info: {
               title,
-              privacy_level: 'PUBLIC_TO_EVERYONE',
+              privacy_level: options.isPrivate ? 'SELF_ONLY' : 'PUBLIC_TO_EVERYONE',
               disable_duet: false,
               disable_stitch: false,
               disable_comment: false,
@@ -169,21 +260,33 @@ export class TikTokPublisher implements ISocialPublisher {
       // Attempt 2: TikTok Creator Upload / Inbox (uses video.upload with direct binary stream)
       if (!isDirectPosted) {
         log(`[TikTok] Utilizing TikTok Creator Upload with direct binary stream to inbox (video.upload)...`);
-        const inboxRes = await fetch('https://open.tiktokapis.com/v2/post/publish/inbox/video/init/', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json; charset=UTF-8'
-          },
-          body: JSON.stringify({
-            source_info: {
-              source: 'FILE_UPLOAD',
-              video_size: fileSize,
-              chunk_size: fileSize,
-              total_chunk_count: 1
-            }
-          })
-        });
+        const callInboxInit = async (tokenToUse: string) =>
+          fetch('https://open.tiktokapis.com/v2/post/publish/inbox/video/init/', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tokenToUse}`,
+              'Content-Type': 'application/json; charset=UTF-8'
+            },
+            body: JSON.stringify({
+              source_info: {
+                source: 'FILE_UPLOAD',
+                video_size: fileSize,
+                chunk_size: fileSize,
+                total_chunk_count: 1
+              }
+            })
+          });
+
+        let inboxRes = await callInboxInit(accessToken);
+
+        // If access token expired (401), automatically refresh via TIKTOK_REFRESH_TOKEN and retry once
+        if (inboxRes.status === 401) {
+          const refreshedToken = await this.refreshAccessToken(log);
+          if (refreshedToken) {
+            accessToken = refreshedToken;
+            inboxRes = await callInboxInit(accessToken);
+          }
+        }
 
         if (!inboxRes.ok) {
           const errText = await inboxRes.text();

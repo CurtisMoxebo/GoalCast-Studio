@@ -7,6 +7,7 @@ export interface PublishOptions {
   scheduledPostTime?: Date;
   thumbnailTimestamp?: number;
   groupId: string;
+  isPrivate?: boolean;
 }
 
 export interface PublishResult {
@@ -58,4 +59,5 @@ export interface ExecutePipelineParams {
   scheduledPostTime?: Date;
   thumbnailTimestamp?: number;
   platforms?: SocialPlatformId[];
+  isPrivate?: boolean;
 }

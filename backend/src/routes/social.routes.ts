@@ -81,7 +81,7 @@ router.post('/schedule', async (req: Request, res: Response): Promise<void> => {
   console.log(`[SocialRoutes] 📦 Request Body:`, JSON.stringify(req.body, null, 2));
 
   try {
-    const { groupId, jobId, scheduledPostTime, isInstant, description, thumbnailTimestamp, platforms } = req.body;
+    const { groupId, jobId, scheduledPostTime, isInstant, description, thumbnailTimestamp, platforms, isPrivate } = req.body;
 
     if (!groupId) {
       console.warn('[SocialRoutes] ❌ Rejected: Missing groupId in request body.');
@@ -175,7 +175,8 @@ router.post('/schedule', async (req: Request, res: Response): Promise<void> => {
       targetDate,
       scheduledPostTime: scheduledDate,
       thumbnailTimestamp: finalThumbnailTimestamp ?? DEFAULT_THUMBNAIL_TIMESTAMP,
-      platforms: Array.isArray(platforms) && platforms.length > 0 ? platforms : undefined
+      platforms: Array.isArray(platforms) && platforms.length > 0 ? platforms : undefined,
+      isPrivate: Boolean(isPrivate)
     });
 
     const elapsed = Date.now() - reqStart;
@@ -333,12 +334,16 @@ router.get('/tiktok/callback', async (req: Request, res: Response): Promise<void
             <div class="badge">Status: Live & Authenticated</div>
 
             <div class="token-box">
-              <div class="token-label">🔑 Local Development Access Token:</div>
-              <p style="font-size: 0.85rem; color: #94a3b8; margin: 0 0 10px 0;">If you run GoalCast Studio locally on localhost, paste this in your local <code>backend/.env</code>:</p>
-              <div class="token-row">
+              <div class="token-label">🔑 TikTok Tokens (paste into backend/.env and production.env):</div>
+              <p style="font-size: 0.85rem; color: #94a3b8; margin: 0 0 10px 0;">Copy both lines so GoalCast Studio auto-refreshes your TikTok token for 365 days:</p>
+              <div class="token-row" style="margin-bottom: 10px;">
                 <input id="tokenField" class="token-input" value="TIKTOK_ACCESS_TOKEN=${accessToken}" readonly />
                 <button class="copy-btn" onclick="navigator.clipboard.writeText('TIKTOK_ACCESS_TOKEN=${accessToken}'); this.innerText='Copied!';">Copy</button>
               </div>
+              ${refreshToken ? `<div class="token-row">
+                <input id="refreshField" class="token-input" value="TIKTOK_REFRESH_TOKEN=${refreshToken}" readonly />
+                <button class="copy-btn" onclick="navigator.clipboard.writeText('TIKTOK_REFRESH_TOKEN=${refreshToken}'); this.innerText='Copied!';">Copy</button>
+              </div>` : ''}
             </div>
           </div>
         </body>

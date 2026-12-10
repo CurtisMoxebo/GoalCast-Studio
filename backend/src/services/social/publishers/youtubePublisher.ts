@@ -88,11 +88,11 @@ export class YouTubePublisher implements ISocialPublisher {
           categoryId: '17' // Sports
         },
         status: {
-          privacyStatus: scheduledIso ? 'private' : 'public',
+          privacyStatus: options.isPrivate || scheduledIso ? 'private' : 'public',
           selfDeclaredMadeForKids: false
         }
       };
-      if (scheduledIso) {
+      if (scheduledIso && !options.isPrivate) {
         metadata.status.publishAt = scheduledIso;
       }
 

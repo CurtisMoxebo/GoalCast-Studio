@@ -112,18 +112,19 @@ export class FacebookReelsPublisher implements ISocialPublisher {
       }
       log('[Facebook] Phase 2 upload complete. Binary stream accepted by Meta Graph API.');
 
-      // 3. Phase 3: Finalize and Schedule/Publish Reel
-      log(`[Facebook] Phase 3: Finalizing Reel (${scheduledEpoch ? `Scheduled publish for Unix timestamp ${scheduledEpoch}` : 'Immediate release'})...`);
+      // 3. Phase 3: Finalize and Schedule/Publish/Draft Reel
+      const targetState = options.isPrivate ? 'DRAFT' : scheduledEpoch ? 'SCHEDULED' : 'PUBLISHED';
+      log(`[Facebook] Phase 3: Finalizing Reel (state=${targetState}${scheduledEpoch && !options.isPrivate ? `, scheduled Unix=${scheduledEpoch}` : ''})...`);
       const desc = options.description || `Football Predictions ${options.targetDate} #reels #football`;
       const finishParams: Record<string, string> = {
         upload_phase: 'finish',
         access_token: pageToken,
         video_id: videoId,
-        video_state: scheduledEpoch ? 'SCHEDULED' : 'PUBLISHED',
+        video_state: targetState,
         description: desc,
         thumb_offset: thumbOffsetMs.toString()
       };
-      if (scheduledEpoch) {
+      if (scheduledEpoch && !options.isPrivate) {
         finishParams.scheduled_publish_time = scheduledEpoch.toString();
       }
 

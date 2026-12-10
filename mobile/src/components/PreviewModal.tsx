@@ -11,6 +11,7 @@ import {
   Dimensions,
   Linking,
   ScrollView,
+  Switch,
   Platform,
   StatusBar as RNStatusBar
 } from 'react-native';
@@ -159,6 +160,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([
     ...DEFAULT_SELECTED_SOCIAL_PLATFORMS
   ]);
+  const [isPrivatePost, setIsPrivatePost] = useState(false);
   const [isPlatformPickerVisible, setIsPlatformPickerVisible] = useState(false);
   const [isPipelineModalVisible, setIsPipelineModalVisible] = useState(false);
   const [isPipelineRunning, setIsPipelineRunning] = useState(false);
@@ -416,7 +418,8 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             isInstant,
             description,
             thumbnailTimestamp,
-            platforms: [currentPlatform]
+            platforms: [currentPlatform],
+            isPrivate: isPrivatePost
           });
 
           const matched = res?.pipeline?.items?.find((p: any) => p.platform === currentPlatform);
@@ -845,6 +848,40 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   </TouchableOpacity>
                 );
               })}
+            </View>
+
+            {/* Private / Only Me Visibility Toggle */}
+            <View
+              style={[
+                styles.privateOptionRow,
+                isPrivatePost && styles.privateOptionRowActive
+              ]}
+            >
+              <View style={styles.privateOptionIconWrap}>
+                <Ionicons
+                  name={isPrivatePost ? 'lock-closed' : 'lock-open-outline'}
+                  size={18}
+                  color={isPrivatePost ? THEME.colors.primary : '#94a3b8'}
+                />
+              </View>
+              <View style={styles.privateOptionContent}>
+                <Text style={styles.privateOptionTitle}>Post as Private (Only Me)</Text>
+                <Text style={styles.privateOptionSubtitle}>
+                  YouTube: Private · TikTok: Only Me · Facebook: Draft (IG unsupported)
+                </Text>
+              </View>
+              <Switch
+                value={isPrivatePost}
+                onValueChange={(next) => {
+                  setIsPrivatePost(next);
+                  if (next) {
+                    // Instagram Graph API has no Private/Draft mode, so deselect it automatically
+                    setSelectedPlatforms((curr) => curr.filter((id) => id !== 'instagram_reels'));
+                  }
+                }}
+                trackColor={{ false: '#334155', true: 'rgba(16, 185, 129, 0.5)' }}
+                thumbColor={isPrivatePost ? THEME.colors.primary : '#94a3b8'}
+              />
             </View>
 
             {/* Bottom Action Buttons */}
@@ -1667,6 +1704,44 @@ const styles = StyleSheet.create({
   pickerActionsRow: {
     flexDirection: 'row',
     gap: 10
+  },
+  privateOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14
+  },
+  privateOptionRowActive: {
+    borderColor: THEME.colors.primary,
+    backgroundColor: 'rgba(16, 185, 129, 0.1)'
+  },
+  privateOptionIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: '#1e293b',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10
+  },
+  privateOptionContent: {
+    flex: 1,
+    marginRight: 8
+  },
+  privateOptionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#f8fafc'
+  },
+  privateOptionSubtitle: {
+    fontSize: 11,
+    color: '#94a3b8',
+    marginTop: 2
   },
   pickerCancelBtn: {
     flex: 1,

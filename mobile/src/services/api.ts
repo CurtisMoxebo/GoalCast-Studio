@@ -241,6 +241,7 @@ export class MobileApiService {
     description?: string;
     thumbnailTimestamp?: number;
     platforms?: string[];
+    isPrivate?: boolean;
   }): Promise<{ success: boolean; message: string; pipeline: any }> {
     const res = await fetch(`${this.baseUrl}/api/social/schedule`, {
       method: 'POST',

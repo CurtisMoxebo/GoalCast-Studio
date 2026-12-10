@@ -31,7 +31,7 @@ export class SocialPipelineService {
    * If any platform fails, it records the failure, logs the error, and moves to the next platform.
    */
   public async executePipeline(params: ExecutePipelineParams): Promise<SocialPipelineRunResult> {
-    const { groupId, videoPath, description, targetDate, scheduledPostTime, thumbnailTimestamp, platforms: requestedPlatforms } = params;
+    const { groupId, videoPath, description, targetDate, scheduledPostTime, thumbnailTimestamp, platforms: requestedPlatforms, isPrivate } = params;
     const finalThumbTime = typeof thumbnailTimestamp === 'number' && !isNaN(thumbnailTimestamp) ? thumbnailTimestamp : 3.0;
     const pipelineStartTime = Date.now();
 
@@ -107,7 +107,8 @@ export class SocialPipelineService {
         description,
         targetDate,
         scheduledPostTime,
-        thumbnailTimestamp: finalThumbTime
+        thumbnailTimestamp: finalThumbTime,
+        isPrivate: Boolean(isPrivate)
       };
 
       let result;

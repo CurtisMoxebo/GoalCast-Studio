@@ -47,6 +47,16 @@ export class InstagramReelsPublisher implements ISocialPublisher {
       };
     }
 
+    if (options.isPrivate) {
+      log('[Instagram] ⚠️ Private/Only-Me mode requested, but Instagram Graph API does not support private or draft Reels. Skipping publish to avoid posting publicly.');
+      return {
+        success: false,
+        platform: this.id,
+        error: 'Instagram Reels API does not support Private/Draft mode. Uncheck Private to publish publicly on Instagram.',
+        logs
+      };
+    }
+
     try {
       log(`[Instagram] Target Instagram Account ID: ${igUserId}`);
 
