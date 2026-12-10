@@ -34,10 +34,30 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       DEFAULT_TTS_VOICE: hearth
       RESOURCES_DIR: /resources
+      WAHA_API_URL: ${WAHA_API_URL:-}
+      WAHA_API_KEY: ${WAHA_API_KEY:-}
+      WAHA_SESSION: ${WAHA_SESSION:-default}
+      WHATSAPP_CHANNEL_ID: ${WHATSAPP_CHANNEL_ID:-}
     volumes:
       - type: bind
         source: ${RESOURCES_HOST_PATH:-./resources}
         target: /resources
 
+  waha:
+    image: devlikeapro/waha:latest
+    container_name: goalcast-waha
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      WHATSAPP_DEFAULT_ENGINE: ${WAHA_ENGINE:-NOWEB}
+      WAHA_API_KEY: ${WAHA_API_KEY:-}
+      WAHA_DASHBOARD_USERNAME: ${WAHA_DASHBOARD_USERNAME:-admin}
+      WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD:-goalcast}
+      WAHA_PRINT_QR: "True"
+    volumes:
+      - waha_sessions:/app/.sessions
+
 volumes:
   mariadb_data:
+  waha_sessions:

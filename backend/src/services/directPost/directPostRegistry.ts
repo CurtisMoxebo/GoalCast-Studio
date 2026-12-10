@@ -1,5 +1,6 @@
 import { DirectPostPlatformMeta, IDirectPostPublisher } from './types';
 import { TelegramDirectPublisher } from './publishers/telegramPublisher';
+import { WhatsAppDirectPublisher } from './publishers/whatsappPublisher';
 
 /**
  * Extensible registry for direct photo/video social media publishers.
@@ -38,3 +39,4 @@ export const directPostRegistry = new DirectPostRegistry();
 
 // Register default direct-post publishers (more platforms can be added here later)
 directPostRegistry.register(new TelegramDirectPublisher());
+directPostRegistry.register(new WhatsAppDirectPublisher());
