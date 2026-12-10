@@ -186,6 +186,48 @@ export class TikTokPublisher implements ISocialPublisher {
     }
 
     try {
+      // If scheduled for a future time (> 1 minute from now), stage locally for SocialSchedulerService
+      // so TikTok doesn't upload immediately (TikTok API has no native scheduled_publish_time).
+      const scheduledTime = options.scheduledPostTime;
+      if (scheduledTime && scheduledTime.getTime() > Date.now() + 60_000) {
+        const stageDir = path.join(os.tmpdir(), 'goalcast_render', 'scheduled_tiktok');
+        if (!fs.existsSync(stageDir)) {
+          fs.mkdirSync(stageDir, { recursive: true });
+        }
+        const stageId = `tt_sched_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const stageMetaPath = path.join(stageDir, `${stageId}.json`);
+        fs.writeFileSync(
+          stageMetaPath,
+          JSON.stringify(
+            {
+              groupId: options.groupId,
+              videoPath: options.videoPath,
+              description: options.description,
+              targetDate: options.targetDate,
+              thumbnailTimestamp: thumbSeconds,
+              isPrivate: Boolean(options.isPrivate),
+              scheduledFor: scheduledTime.toISOString()
+            },
+            null,
+            2
+          ),
+          'utf8'
+        );
+
+        const stagedUrl = `https://www.tiktok.com/@goalcastxi/scheduled_${stageId}`;
+        log(
+          `[TikTok] 📅 Staged for scheduled release at ${scheduledTime.toISOString()} (Stage ID: ${stageId}). SocialSchedulerService will upload to TikTok automatically when due.`
+        );
+        return {
+          success: true,
+          platform: this.id,
+          isSimulated: false,
+          remotePostId: stageId,
+          remoteUrl: stagedUrl,
+          logs
+        };
+      }
+
       log(`[TikTok] Initializing Content Posting API with Client Key: ${clientKey}, cover_clip_timestamp_ms: ${thumbOffsetMs} (${thumbSeconds}s)...`);
       const publicBase = (process.env.PUBLIC_API_URL || 'https://goalcast-zone-api.moxebocurtis.com').replace(/\/+$/, '');
       const folderName = options.videoPath ? path.basename(path.dirname(options.videoPath)) : options.groupId;

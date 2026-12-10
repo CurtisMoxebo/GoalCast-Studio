@@ -1,6 +1,11 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { PrismaClient } from '@prisma/client';
+import { TikTokPublisher } from './publishers/tiktokPublisher';
 
 const prisma = new PrismaClient();
+const tiktokPublisher = new TikTokPublisher();
 
 export class SocialSchedulerService {
   private timer: NodeJS.Timeout | null = null;
@@ -21,8 +26,8 @@ export class SocialSchedulerService {
   }
 
   /**
-   * Checks the database for any scheduled Instagram Reels that have reached their target time
-   * and executes media_publish to release them live on Instagram.
+   * Checks the database for any scheduled Instagram Reels or TikTok posts that have reached
+   * their target time and executes release/upload automatically.
    */
   public async checkAndPublishDuePosts(): Promise<number> {
     if (this.isChecking) return 0;
@@ -34,7 +39,7 @@ export class SocialSchedulerService {
       // not CANCELLED, and where the pipeline scheduledFor timestamp has arrived (<= now)
       const dueItems = await prisma.socialPostItem.findMany({
         where: {
-          platform: 'instagram_reels',
+          platform: { in: ['instagram_reels', 'tiktok'] },
           status: 'SUCCESS',
           OR: [
             { remoteUrl: null },
@@ -58,13 +63,81 @@ export class SocialSchedulerService {
         return 0;
       }
 
-      console.log(`[SocialScheduler] ⏰ Detected ${dueItems.length} due scheduled Instagram post(s). Initiating release...`);
+      console.log(`[SocialScheduler] ⏰ Detected ${dueItems.length} due scheduled social post(s). Initiating release...`);
 
       const igUserId = process.env.INSTAGRAM_ACCOUNT_ID;
       const pageToken = process.env.FB_PAGE_ACCESS_TOKEN;
 
       let publishedCount = 0;
       for (const item of dueItems) {
+        if (item.platform === 'tiktok') {
+          const stageId = item.remotePostId!;
+          const stageMetaPath = path.join(os.tmpdir(), 'goalcast_render', 'scheduled_tiktok', `${stageId}.json`);
+          console.log(`[SocialScheduler] 🚀 Executing due scheduled TikTok upload (stageId=${stageId}, pipeline=${item.pipelineId})...`);
+
+          try {
+            if (!fs.existsSync(stageMetaPath)) {
+              throw new Error(`Scheduled TikTok metadata file not found (${stageId}.json)`);
+            }
+            const staged = JSON.parse(fs.readFileSync(stageMetaPath, 'utf8'));
+            const result = await tiktokPublisher.publish({
+              groupId: staged.groupId || item.pipeline.groupId,
+              videoPath: staged.videoPath,
+              description: staged.description || '',
+              targetDate: staged.targetDate || new Date().toISOString().slice(0, 10),
+              thumbnailTimestamp: staged.thumbnailTimestamp,
+              isPrivate: Boolean(staged.isPrivate),
+              scheduledPostTime: undefined // Publish immediately now that scheduled time has arrived
+            });
+
+            if (result.success) {
+              const liveUrl = result.remoteUrl || 'https://www.tiktok.com/@goalcastxi';
+              await prisma.socialPostItem.update({
+                where: { id: item.id },
+                data: {
+                  remotePostId: result.remotePostId || stageId,
+                  remoteUrl: liveUrl,
+                  completedAt: new Date()
+                }
+              });
+
+              await prisma.socialPostPipeline.update({
+                where: { id: item.pipelineId },
+                data: {
+                  status: 'COMPLETED',
+                  completedAt: new Date()
+                }
+              });
+
+              try {
+                fs.unlinkSync(stageMetaPath);
+              } catch {}
+
+              console.log(`[SocialScheduler] ✅ Due scheduled TikTok video uploaded! Publish ID: ${result.remotePostId}`);
+              publishedCount++;
+            } else {
+              await prisma.socialPostItem.update({
+                where: { id: item.id },
+                data: {
+                  status: 'FAILED',
+                  error: result.error || 'Scheduled TikTok upload failed'
+                }
+              });
+              console.error(`[SocialScheduler] ❌ Scheduled TikTok upload failed: ${result.error}`);
+            }
+          } catch (ttErr: any) {
+            console.error(`[SocialScheduler] ❌ Execution error for scheduled TikTok ${stageId}:`, ttErr?.message);
+            await prisma.socialPostItem.update({
+              where: { id: item.id },
+              data: {
+                status: 'FAILED',
+                error: ttErr?.message || 'Scheduled TikTok execution error'
+              }
+            });
+          }
+          continue;
+        }
+
         const containerId = item.remotePostId!;
         console.log(`[SocialScheduler] Publishing container ${containerId} for pipeline ${item.pipelineId}...`);
 
