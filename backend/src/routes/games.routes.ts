@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getAIService } from '../services/ai/aiFactory';
+import { MatchAnalyticsService } from '../services/analytics/matchAnalyticsService';
 
 const router = Router();
 
@@ -86,6 +87,110 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
     console.error('[GamesRoute] Error fetching games:', error);
     res.status(500).json({
       error: 'Failed to fetch games for the requested date.',
+      details: error?.message || 'Internal error'
+    });
+  }
+});
+
+/**
+ * POST /api/games/analytics
+ * Computes last-10-game Dixon-Coles probabilities, live ESPN odds, EV/value,
+ * recent match results, and team stats comparison for a single fixture.
+ */
+router.post('/analytics', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const {
+      gameId,
+      homeTeam,
+      awayTeam,
+      competition,
+      espnEventId,
+      espnLeagueCode,
+      homeTeamId,
+      awayTeamId
+    } = req.body || {};
+
+    if (!homeTeam || !awayTeam) {
+      res.status(400).json({ error: 'homeTeam and awayTeam are required.' });
+      return;
+    }
+
+    const analytics = await MatchAnalyticsService.getMatchAnalytics({
+      gameId: String(gameId || `${homeTeam}_${awayTeam}`),
+      homeTeam: String(homeTeam),
+      awayTeam: String(awayTeam),
+      competition: competition ? String(competition) : undefined,
+      espnEventId: espnEventId ? String(espnEventId) : undefined,
+      espnLeagueCode: espnLeagueCode ? String(espnLeagueCode) : undefined,
+      homeTeamId: homeTeamId ? String(homeTeamId) : undefined,
+      awayTeamId: awayTeamId ? String(awayTeamId) : undefined
+    });
+
+    res.json({ success: true, analytics });
+  } catch (error: any) {
+    console.error('[GamesRoute] Error computing match analytics:', error);
+    res.status(500).json({
+      error: 'Failed to compute match statistics and probabilities.',
+      details: error?.message || 'Internal error'
+    });
+  }
+});
+
+/**
+ * POST /api/games/best-value-picks
+ * Runs the Dixon-Coles + ESPN odds value model for each selected match and
+ * returns the top betting value prediction + statistical reasoning per game.
+ */
+router.post('/best-value-picks', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { games } = req.body || {};
+    if (!Array.isArray(games) || games.length === 0) {
+      res.status(400).json({ error: 'Please provide at least 1 game.' });
+      return;
+    }
+
+    const capped = games.slice(0, 10);
+    const results = await Promise.all(
+      capped.map(async (g: any) => {
+        const analytics = await MatchAnalyticsService.getMatchAnalytics({
+          gameId: String(g.id || g.gameId || `${g.homeTeam}_${g.awayTeam}`),
+          homeTeam: String(g.homeTeam),
+          awayTeam: String(g.awayTeam),
+          competition: g.competition ? String(g.competition) : undefined,
+          espnEventId: g.espnEventId ? String(g.espnEventId) : undefined,
+          espnLeagueCode: g.espnLeagueCode ? String(g.espnLeagueCode) : undefined,
+          homeTeamId: g.homeTeamId ? String(g.homeTeamId) : undefined,
+          awayTeamId: g.awayTeamId ? String(g.awayTeamId) : undefined
+        });
+
+        const best = analytics.bestValuePick;
+        return {
+          gameId: analytics.gameId,
+          homeTeam: analytics.homeTeam,
+          awayTeam: analytics.awayTeam,
+          predictions: best
+            ? [
+                {
+                  code: best.code,
+                  label: best.label,
+                  category: best.category,
+                  spokenText: best.spokenText,
+                  probability: best.probability,
+                  decimalOdds: best.decimalOdds,
+                  expectedValue: best.expectedValue
+                }
+              ]
+            : [],
+          reason: analytics.bestValueReason
+        };
+      })
+    );
+
+    res.json({ success: true, predictions: results });
+  } catch (error: any) {
+    console.error('[GamesRoute] Error generating best-value picks:', error);
+    res.status(500).json({
+      error: 'Failed to compute best value predictions.',
       details: error?.message || 'Internal error'
     });
   }

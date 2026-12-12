@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Modal,
   View,
@@ -9,15 +9,17 @@ import {
   Alert,
   TextInput,
   ActivityIndicator,
+  Animated,
   KeyboardAvoidingView,
   Platform
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../constants/theme';
-import { UpcomingGame, PredictionSelection, BettingOption } from '../types';
+import { UpcomingGame, PredictionSelection, BettingOption, MatchAnalyticsResponse } from '../types';
 import { getConflictingCodes } from '../utils/predictionUtils';
 import { mobileApi } from '../services/api';
 import { StudioButton, StatusBadge } from './ui/FloodlightUI';
+import { MatchStatsPanel } from './MatchStatsPanel';
 
 export { getConflictingCodes };
 
@@ -136,13 +138,61 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
   );
   const [isGeneratingReason, setIsGeneratingReason] = useState(false);
 
+  // Animated in-modal Statistics View state
+  const [showStatsView, setShowStatsView] = useState(false);
+  const [analyticsData, setAnalyticsData] = useState<MatchAnalyticsResponse | null>(null);
+  const [isLoadingStats, setIsLoadingStats] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const viewAnim = useRef(new Animated.Value(0)).current;
+
+  const animateViewTransition = (toStats: boolean) => {
+    setShowStatsView(toStats);
+    viewAnim.setValue(0);
+    Animated.timing(viewAnim, {
+      toValue: 1,
+      duration: 240,
+      useNativeDriver: true
+    }).start();
+  };
+
+  const loadMatchStats = async (targetGame: UpcomingGame) => {
+    setIsLoadingStats(true);
+    setStatsError(null);
+    try {
+      const data = await mobileApi.fetchMatchAnalytics(targetGame);
+      setAnalyticsData(data);
+    } catch (err: any) {
+      setStatsError(err?.message || 'Failed to load statistics');
+    } finally {
+      setIsLoadingStats(false);
+    }
+  };
+
+  const handleToggleStatsView = () => {
+    if (!game) return;
+    if (showStatsView) {
+      animateViewTransition(false);
+    } else {
+      animateViewTransition(true);
+      if (!analyticsData || analyticsData.gameId !== game.id) {
+        loadMatchStats(game);
+      }
+    }
+  };
+
   // Sync state when modal becomes visible
   React.useEffect(() => {
     if (visible) {
       setSelectedCodes(currentSelections.map((s) => s.code));
       setIsGeneratingReason(false);
+      setShowStatsView(false);
+      viewAnim.setValue(1);
+      if (game && analyticsData?.gameId !== game.id) {
+        setAnalyticsData(null);
+        setStatsError(null);
+      }
     }
-  }, [visible, currentSelections]);
+  }, [visible, currentSelections, game?.id]);
 
   if (!game) return null;
 
@@ -316,21 +366,89 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
             <View style={styles.dragHandle} />
           </View>
 
-          {/* Header */}
+          {/* Header with Stats Toggle Button */}
           <View style={styles.header}>
-            <View style={{ flex: 1, paddingRight: 10 }}>
+            {showStatsView && (
+              <TouchableOpacity
+                onPress={() => animateViewTransition(false)}
+                style={styles.backToMarketsBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="arrow-back" size={18} color={THEME.colors.textPrimary} />
+              </TouchableOpacity>
+            )}
+            <View style={{ flex: 1, paddingRight: 8 }}>
               <Text style={styles.title} numberOfLines={1}>
                 {game.homeTeam.toUpperCase()} VS {game.awayTeam.toUpperCase()}
               </Text>
               <Text style={styles.subtitle}>
-                Select up to 2 betting markets · Conflicts auto-resolve
+                {showStatsView
+                  ? 'Last 10 Games · Probabilities & Live Odds'
+                  : 'Select up to 2 betting markets · Conflicts auto-resolve'}
               </Text>
             </View>
-            <StatusBadge label={`${selectedCodes.length}/2`} tone="primary" mono style={{ marginRight: 8 }} />
+            <TouchableOpacity
+              style={[styles.statsToggleBtn, showStatsView && styles.statsToggleBtnActive]}
+              onPress={handleToggleStatsView}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name={showStatsView ? 'options-outline' : 'stats-chart'}
+                size={14}
+                color={showStatsView ? THEME.colors.onPrimary : THEME.colors.onTertiaryContainer}
+              />
+              <Text
+                style={[
+                  styles.statsToggleBtnText,
+                  showStatsView && styles.statsToggleBtnTextActive
+                ]}
+              >
+                {showStatsView ? 'Markets' : 'Stats'}
+              </Text>
+            </TouchableOpacity>
+            <StatusBadge label={`${selectedCodes.length}/2`} tone="primary" mono style={{ marginRight: 6 }} />
             <TouchableOpacity onPress={onClose} style={styles.closeButton}>
               <Ionicons name="close" size={18} color={THEME.colors.textPrimary} />
             </TouchableOpacity>
           </View>
+
+          {showStatsView ? (
+            <Animated.View
+              style={{
+                opacity: viewAnim,
+                transform: [
+                  {
+                    translateX: viewAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [28, 0]
+                    })
+                  }
+                ]
+              }}
+            >
+              <MatchStatsPanel
+                analytics={analyticsData}
+                loading={isLoadingStats}
+                error={statsError}
+                selectedCodes={selectedCodes}
+                onRetry={() => loadMatchStats(game)}
+                onToggleMarket={toggleSelection}
+              />
+            </Animated.View>
+          ) : (
+            <Animated.View
+              style={{
+                opacity: viewAnim,
+                transform: [
+                  {
+                    translateX: viewAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-20, 0]
+                    })
+                  }
+                ]
+              }}
+            >
 
           {/* Reason for Prediction (Spoken in Video) */}
           <View style={[styles.reasonCard, !hasSelections && styles.reasonCardDisabled]}>
@@ -664,6 +782,8 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
               </View>
             )}
           </ScrollView>
+            </Animated.View>
+          )}
 
           {/* Bottom Sheet Footer (Mockup 3) */}
           <View style={styles.sheetFooter}>
@@ -1074,5 +1194,40 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: THEME.colors.tertiary,
     fontStyle: 'italic'
+  },
+  backToMarketsBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8
+  },
+  statsToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: THEME.colors.tertiaryContainer,
+    borderWidth: 1,
+    borderColor: THEME.colors.tertiaryBorder,
+    borderRadius: THEME.borderRadius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginRight: 6
+  },
+  statsToggleBtnActive: {
+    backgroundColor: THEME.colors.primary,
+    borderColor: THEME.colors.primary
+  },
+  statsToggleBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: THEME.colors.onTertiaryContainer
+  },
+  statsToggleBtnTextActive: {
+    color: THEME.colors.onPrimary
   }
 });

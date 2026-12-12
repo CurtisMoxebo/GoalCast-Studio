@@ -154,6 +154,10 @@ export class RealFixturesService {
             competition: compName,
             competitionLogo: compLogo,
             kickoffTime: ev.date || `${targetDate}T15:00:00Z`,
+            espnEventId: ev.id ? String(ev.id) : undefined,
+            espnLeagueCode: league.code,
+            homeTeamId: homeComp.team?.id ? String(homeComp.team.id) : homeComp.id ? String(homeComp.id) : undefined,
+            awayTeamId: awayComp.team?.id ? String(awayComp.team.id) : awayComp.id ? String(awayComp.id) : undefined,
             priority: league.priority
           });
         }

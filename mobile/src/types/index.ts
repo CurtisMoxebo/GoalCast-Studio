@@ -9,6 +9,78 @@ export interface UpcomingGame {
   competition: string;
   competitionLogo?: string;
   kickoffTime: string;
+  espnEventId?: string;
+  espnLeagueCode?: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+}
+
+export interface RecentMatchStat {
+  eventId: string;
+  date: string;
+  competition: string;
+  isHome: boolean;
+  opponent: string;
+  opponentLogo?: string;
+  teamGoals: number;
+  opponentGoals: number;
+  result: 'W' | 'D' | 'L';
+  possessionPct?: number;
+  totalShots?: number;
+  shotsOnTarget?: number;
+  corners?: number;
+  closingMoneylineDecimal?: number;
+}
+
+export interface TeamAggregateStats {
+  teamName: string;
+  gamesAnalyzed: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  form: ('W' | 'D' | 'L')[];
+  avgGoalsFor: number;
+  avgGoalsAgainst: number;
+  avgPossessionPct: number | null;
+  avgShots: number | null;
+  avgShotsOnTarget: number | null;
+  avgCorners: number | null;
+  cleanSheets: number;
+  bttsRate: number;
+  over25Rate: number;
+}
+
+export interface MarketProbabilityItem {
+  code: string;
+  label: string;
+  category: 'RESULT' | 'GOALS';
+  spokenText: string;
+  probability: number; // 0..1
+  decimalOdds: number | null;
+  oddsSource: 'live' | 'calibrated' | 'none';
+  impliedProbability: number | null;
+  expectedValue: number | null; // (probability * decimalOdds) - 1
+  valueScore: number; // probability * decimalOdds (or probability if no odds)
+}
+
+export interface MatchAnalyticsResponse {
+  gameId: string;
+  homeTeam: string;
+  awayTeam: string;
+  competition: string;
+  expectedGoals: {
+    home: number;
+    away: number;
+    total: number;
+  };
+  oddsProvider: string | null;
+  markets: MarketProbabilityItem[];
+  bestValuePick: MarketProbabilityItem | null;
+  bestValueReason: string;
+  homeRecentGames: RecentMatchStat[];
+  awayRecentGames: RecentMatchStat[];
+  homeStats: TeamAggregateStats;
+  awayStats: TeamAggregateStats;
 }
 
 export interface PredictionSelection {

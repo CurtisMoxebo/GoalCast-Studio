@@ -9,6 +9,10 @@ export interface UpcomingGame {
   competition: string;
   competitionLogo?: string;
   kickoffTime: string; // ISO 8601 string
+  espnEventId?: string;
+  espnLeagueCode?: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
 }
 
 export interface PredictionSuggestion {

@@ -6,7 +6,8 @@ import {
   MediaAsset,
   VoiceOption,
   HistoryItem,
-  PredictionSelection
+  PredictionSelection,
+  MatchAnalyticsResponse
 } from '../types';
 
 export class MobileApiService {
@@ -598,6 +599,57 @@ export class MobileApiService {
       throw new Error(data.error || 'Failed to fetch AI scores for group');
     }
     return data;
+  }
+
+  async fetchMatchAnalytics(game: UpcomingGame): Promise<MatchAnalyticsResponse> {
+    const res = await fetch(`${this.baseUrl}/api/games/analytics`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: game.id,
+        homeTeam: game.homeTeam,
+        awayTeam: game.awayTeam,
+        competition: game.competition,
+        espnEventId: game.espnEventId,
+        espnLeagueCode: game.espnLeagueCode,
+        homeTeamId: game.homeTeamId,
+        awayTeamId: game.awayTeamId
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.analytics) {
+      throw new Error(data.error || 'Failed to load match statistics');
+    }
+    return data.analytics;
+  }
+
+  async requestBestValuePicks(games: UpcomingGame[]): Promise<
+    Array<{
+      gameId: string;
+      homeTeam: string;
+      awayTeam: string;
+      predictions: Array<{
+        code: string;
+        label: string;
+        category: 'RESULT' | 'GOALS' | 'CORNERS';
+        spokenText: string;
+        probability?: number;
+        decimalOdds?: number | null;
+        expectedValue?: number | null;
+      }>;
+      reason?: string;
+    }>
+  > {
+    const res = await fetch(`${this.baseUrl}/api/games/best-value-picks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ games })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to compute best value predictions');
+    }
+    return data.predictions || [];
   }
 }
 

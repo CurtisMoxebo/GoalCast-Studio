@@ -504,9 +504,10 @@ export const GamesScreen: React.FC<{
         return;
       }
 
-      const predictions = await mobileApi.requestAiPredictions(matchesToPredict);
+      const predictions = await mobileApi.requestBestValuePicks(matchesToPredict);
 
       const updatedMap = { ...gameSelections };
+      const updatedReasons = { ...gameReasons };
       const predictedIds = new Set<string>();
       for (const item of predictions) {
         const mapped = item.predictions.map((p) => ({
@@ -516,12 +517,16 @@ export const GamesScreen: React.FC<{
           spokenText: p.spokenText
         }));
         updatedMap[item.gameId] = mapped;
+        if (item.reason) {
+          updatedReasons[item.gameId] = item.reason;
+        }
         if (mapped.length > 0) {
           predictedIds.add(item.gameId);
         }
       }
 
       setGameSelections(updatedMap);
+      setGameReasons(updatedReasons);
       setGameDates((prev) => {
         const next = { ...prev };
         for (const match of matchesToPredict) {
@@ -1154,23 +1159,21 @@ export const GamesScreen: React.FC<{
           </View>
         )}
 
-        {/* Broadcast Cyan AI Auto-Predict Bar (Flow A only — Mockup 2; Flow B has AI Scores in header per Mockup 4) */}
+        {/* Broadcast Cyan Best Value Auto-Pick Bar (Flow A) */}
         {!isSimulationMode && !isCorrectScoreMode && !isLoadingGames && !fetchError && games.length > 0 && (
           <GlassCard variant="tertiary" style={styles.aiBannerCard}>
             <View style={styles.aiBannerLeft}>
-              <Ionicons name="sparkles" size={18} color={THEME.colors.tertiary} />
+              <Ionicons name="stats-chart" size={18} color={THEME.colors.tertiary} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.aiBannerTitle}>
                   {isSelectionMode
-                    ? `${selectedGameIdsForAi.length} Match${selectedGameIdsForAi.length === 1 ? '' : 'es'} Selected for AI`
-                    : isCorrectScoreMode
-                    ? 'AI Correct Score Generator'
-                    : 'AI Auto-Predict'}
+                    ? `${selectedGameIdsForAi.length} Match${selectedGameIdsForAi.length === 1 ? '' : 'es'} Selected`
+                    : 'Best Value Auto-Pick'}
                 </Text>
                 <Text style={styles.aiBannerSub} numberOfLines={1}>
                   {isSelectionMode
-                    ? 'Tap fixtures below to queue up to 10 matches'
-                    : 'Long-press any fixture or tap Select to batch AI picks'}
+                    ? 'Tap fixtures below, then compute best betting value'
+                    : 'Last 10 games model + live odds · Auto-assign top EV pick'}
                 </Text>
               </View>
             </View>
@@ -1198,7 +1201,7 @@ export const GamesScreen: React.FC<{
                       <ActivityIndicator size="small" color={THEME.colors.onTertiary} />
                     ) : (
                       <Text style={styles.aiGeneratePillText}>
-                        Generate ({selectedGameIdsForAi.length})
+                        Best Value ({selectedGameIdsForAi.length})
                       </Text>
                     )}
                   </TouchableOpacity>
@@ -1501,9 +1504,13 @@ export const GamesScreen: React.FC<{
               <Ionicons name="sparkles" size={30} color={THEME.colors.primary} />
             </View>
             <ActivityIndicator size="large" color={THEME.colors.primary} style={styles.aiLoadingSpinner} />
-            <Text style={styles.aiLoadingTitle}>Generating AI Predictions</Text>
+            <Text style={styles.aiLoadingTitle}>
+              {isCorrectScoreMode ? 'Generating AI Correct Scores' : 'Calculating Best Betting Value'}
+            </Text>
             <Text style={styles.aiLoadingSubtitle}>
-              Analyzing team stats and statistical betting models...
+              {isCorrectScoreMode
+                ? 'Analyzing team stats and scoreline models...'
+                : 'Fetching last 10 games, possession, shots & live odds...'}
             </Text>
           </View>
         </View>
