@@ -20,6 +20,7 @@ export interface RecentMatchStat {
   preMatchWinShare?: number;
   redCards?: number;
   opponentRedCards?: number;
+  isPriorSeason?: boolean;
 }
 
 export interface TeamAggregateStats {
@@ -69,6 +70,15 @@ export interface HeadToHeadSummary {
   lastDate: string;
 }
 
+export interface SampleWindowMeta {
+  homeMatches: number;
+  awayMatches: number;
+  homeEffectiveWeight: number;
+  awayEffectiveWeight: number;
+  homeVolatility: number;
+  awayVolatility: number;
+}
+
 export interface MatchAnalyticsResponse {
   gameId: string;
   homeTeam: string;
@@ -90,6 +100,25 @@ export interface MatchAnalyticsResponse {
   leagueAvgGoals?: number;
   isNeutralSite?: boolean;
   h2hSummary?: HeadToHeadSummary | null;
+  sampleWindow?: SampleWindowMeta;
+}
+
+export interface ScheduleMatchCandidate {
+  eventId: string;
+  date: string;
+  competition: string;
+  seasonYear?: number;
+  teamGoals: number;
+  opponentGoals: number;
+  isFriendly: boolean;
+}
+
+export interface AdaptiveWindowResult<T extends ScheduleMatchCandidate> {
+  selected: Array<T & { isPriorSeason: boolean }>;
+  targetEffectiveWeight: number;
+  effectiveWeight: number;
+  goalVolatility: number;
+  crossedSeasonBoundary: boolean;
 }
 
 export interface MatchAnalyticsInput {
@@ -160,8 +189,140 @@ const DEFAULT_DIXON_COLES_RHO = -0.08;
 const DEFAULT_TWO_WAY_VIG_K = 1.065; // ~4.6% two-way bookmaker margin under Power Method
 
 const analyticsCache = new Map<string, { expiresAt: number; data: MatchAnalyticsResponse }>();
-const teamRecentCache = new Map<string, { expiresAt: number; data: RecentMatchStat[] }>();
+const teamRecentCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    data: {
+      games: RecentMatchStat[];
+      effectiveWeight: number;
+      goalVolatility: number;
+    };
+  }
+>();
 const standingsCache = new Map<string, { expiresAt: number; data: LeagueStandingsSnapshot }>();
+
+function stdDev(values: number[]): number {
+  if (values.length < 2) return 1.0;
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const variance = values.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / values.length;
+  return Math.sqrt(variance);
+}
+
+/**
+ * Dynamically selects the statistically optimal number of previous matches for a team
+ * based on the bias-variance trade-off of non-stationary Poisson scoring rates:
+ * - Steady/low-variance teams converge with ~12-15 recent matches;
+ * - High-volatility/chaotic teams expand automatically up to ~18-22 matches to damp noise;
+ * - Automatically skips stale pre-season friendlies and respects off-season/transfer boundaries
+ *   once sufficient current-season competitive matches exist;
+ * - Early in a season, smoothly reaches across the season boundary (with a continuity discount)
+ *   to avoid under-sampled 3-5 game estimates.
+ */
+export function selectOptimalMatchWindow<T extends ScheduleMatchCandidate>(
+  candidates: T[],
+  referenceDateMs: number
+): AdaptiveWindowResult<T> {
+  if (!candidates || candidates.length === 0) {
+    return {
+      selected: [],
+      targetEffectiveWeight: 12.5,
+      effectiveWeight: 0,
+      goalVolatility: 1.0,
+      crossedSeasonBoundary: false
+    };
+  }
+
+  // Compute scoring volatility from up to 12 most recent competitive matches (fallback to all)
+  const competitivePool = candidates.filter((c) => !c.isFriendly);
+  const volSample = (competitivePool.length >= 4 ? competitivePool : candidates).slice(0, 12);
+  const forGoals = volSample.map((c) => Math.min(c.teamGoals, 5));
+  const againstGoals = volSample.map((c) => Math.min(c.opponentGoals, 5));
+  const goalVolatility = Number((0.5 * (stdDev(forGoals) + stdDev(againstGoals))).toFixed(3));
+
+  // Higher goal volatility -> larger target effective information budget W_target in [11.5, 16.5]
+  const targetEffectiveWeight = Number(clamp(10.0 + 3.2 * goalVolatility, 11.5, 16.5).toFixed(2));
+
+  const MIN_MATCHES = 8;
+  const MAX_MATCHES = 22;
+  const MIN_CURRENT_SEASON_COMP_BEFORE_STOP = 12;
+
+  const newestSeasonYear = candidates[0].seasonYear;
+  const selected: Array<T & { isPriorSeason: boolean }> = [];
+  let effectiveWeight = 0;
+  let currentSeasonCompCount = 0;
+  let inPriorSeason = false;
+  let crossedSeasonBoundary = false;
+  let prevGameMs = new Date(candidates[0].date || '').getTime();
+
+  for (let i = 0; i < candidates.length; i++) {
+    if (selected.length >= MAX_MATCHES) break;
+
+    const c = candidates[i];
+    const gameMs = new Date(c.date || '').getTime();
+    const hasValidDate = Number.isFinite(gameMs) && gameMs > 0;
+    const daysAgo = hasValidDate ? clamp((referenceDateMs - gameMs) / 86400000, 0, 540) : i * 7;
+
+    // Detect season/transfer boundary via explicit season year change or > 45-day off-season gap
+    if (i > 0) {
+      const yearDropped =
+        typeof newestSeasonYear === 'number' &&
+        typeof c.seasonYear === 'number' &&
+        c.seasonYear < newestSeasonYear;
+      const largeOffseasonGap =
+        hasValidDate &&
+        Number.isFinite(prevGameMs) &&
+        prevGameMs > 0 &&
+        (prevGameMs - gameMs) / 86400000 > 45;
+
+      if (yearDropped || largeOffseasonGap) {
+        inPriorSeason = true;
+      }
+    }
+    if (hasValidDate) prevGameMs = gameMs;
+
+    // Skip stale pre-season friendlies (> 45 days old) whenever sufficient competitive fixtures exist
+    if (c.isFriendly && daysAgo > 45 && competitivePool.length >= MIN_MATCHES) {
+      continue;
+    }
+
+    const decay = Math.exp(-0.0065 * daysAgo);
+    const compWeight = c.isFriendly ? 0.35 : 1.0;
+    const seasonContinuity = inPriorSeason ? 0.65 : 1.0;
+    const infoWeight = decay * compWeight * seasonContinuity;
+
+    // Optimal stopping rules once minimum stability floor is satisfied
+    if (selected.length >= MIN_MATCHES) {
+      if (effectiveWeight >= targetEffectiveWeight) break;
+      if (
+        inPriorSeason &&
+        currentSeasonCompCount >= MIN_CURRENT_SEASON_COMP_BEFORE_STOP &&
+        effectiveWeight >= 9.5
+      ) {
+        break;
+      }
+      if (daysAgo > 210 && effectiveWeight >= 8.0) break;
+      if (infoWeight < 0.20 && effectiveWeight >= 8.5) break;
+    }
+
+    selected.push({ ...c, isPriorSeason: inPriorSeason });
+    effectiveWeight += infoWeight;
+    if (!inPriorSeason && !c.isFriendly) {
+      currentSeasonCompCount++;
+    }
+    if (inPriorSeason) {
+      crossedSeasonBoundary = true;
+    }
+  }
+
+  return {
+    selected,
+    targetEffectiveWeight,
+    effectiveWeight: Number(effectiveWeight.toFixed(2)),
+    goalVolatility,
+    crossedSeasonBoundary
+  };
+}
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -752,13 +913,14 @@ export function estimateTeamStrength(
     const venueBoost = g.isHome === isTargetHome ? 1.25 : 0.90;
     const isFriendly = /friendly|friendlies/i.test(g.competition || '');
     const compWeight = isFriendly ? 0.45 : 1.0;
+    const seasonContinuity = g.isPriorSeason ? 0.70 : 1.0;
 
     const myRC = g.redCards ?? 0;
     const oppRC = g.opponentRedCards ?? 0;
     const asymmetricRedCard = (myRC > 0) !== (oppRC > 0);
     const redCardWeight = asymmetricRedCard ? 0.80 : 1.0;
 
-    const w = decay * venueBoost * compWeight * redCardWeight;
+    const w = decay * venueBoost * compWeight * seasonContinuity * redCardWeight;
 
     // Cap extreme blowouts (e.g. 7-0 cup routs) so outliers don't skew Poisson rates
     const cappedFor = Math.min(g.teamGoals, 4.5);
@@ -803,7 +965,7 @@ export function estimateTeamStrength(
     weightedFor += effectiveGoalsFor * w;
     weightedAgainst += effectiveGoalsAgainst * w;
     weightSum += w;
-    effectiveGameCount += compWeight * Math.min(1, decay * 1.15);
+    effectiveGameCount += compWeight * seasonContinuity * Math.min(1, decay * 1.15);
   });
 
   const rawAttack = weightSum > 0 ? weightedFor / weightSum : priorAttack;
@@ -1223,153 +1385,221 @@ export class MatchAnalyticsService {
   }
 
   /**
-   * Fetches up to 10 most recent completed matches for a team across ALL competitions,
-   * enriched with BOTH teams' boxscores (shot-quality xG proxy, red cards, possession, corners)
+   * Fetches the statistically optimal adaptive window of completed matches for a team
+   * across ALL competitions (automatically pulling prior-season tail early in a season),
+   * enriched in controlled parallel waves with BOTH teams' boxscores (xG proxy, red cards)
    * and vig-free closing moneylines for opponent strength-of-schedule adjustment.
    */
-  private static async fetchTeamLast10Games(
+  private static async fetchAdaptiveTeamRecentGames(
     leagueCode: string,
     teamId: string,
+    referenceDateMs: number,
     excludeEventId?: string
-  ): Promise<RecentMatchStat[]> {
-    const cacheKey = `all:${teamId}`;
+  ): Promise<{ games: RecentMatchStat[]; effectiveWeight: number; goalVolatility: number }> {
+    const refDay = new Date(referenceDateMs).toISOString().slice(0, 10);
+    const cacheKey = `adaptive:${leagueCode}:${teamId}:${refDay}:${excludeEventId || ''}`;
     const cached = teamRecentCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      const filtered = excludeEventId
-        ? cached.data.filter((g) => g.eventId !== excludeEventId)
-        : cached.data;
-      return filtered.slice(0, 10);
+      return cached.data;
     }
 
-    let schedData = await fetchJsonWithTimeout(
-      `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${teamId}/schedule?fixture=false`,
-      7000
-    );
-    let rawEvents: any[] = Array.isArray(schedData?.events) ? schedData.events : [];
-    if (rawEvents.length === 0) {
-      schedData = await fetchJsonWithTimeout(
-        `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueCode}/teams/${teamId}/schedule?fixture=false`,
+    const fetchScheduleEvents = async (baseScope: string, seasonYear?: number): Promise<any[]> => {
+      const seasonQuery = typeof seasonYear === 'number' ? `&season=${seasonYear}` : '';
+      const data = await fetchJsonWithTimeout(
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/${baseScope}/teams/${teamId}/schedule?fixture=false${seasonQuery}`,
         7000
       );
-      rawEvents = Array.isArray(schedData?.events) ? schedData.events : [];
+      return Array.isArray(data?.events) ? data.events : [];
+    };
+
+    let activeScope = 'all';
+    let rawEvents = await fetchScheduleEvents('all');
+    if (rawEvents.length === 0) {
+      activeScope = leagueCode;
+      rawEvents = await fetchScheduleEvents(leagueCode);
     }
 
-    // Fetch up to 11 so excluding the active target event still retains a full 10 prior matches
-    const completed = rawEvents
-      .filter((ev) => ev?.competitions?.[0]?.status?.type?.completed === true)
-      .sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime())
-      .slice(0, 11);
+    const extractCompletedCandidates = (events: any[]) => {
+      const map = new Map<string, ScheduleMatchCandidate & { rawEvent: any; isHome: boolean; oppEntry: any }>();
+      for (const ev of events) {
+        const comp = ev?.competitions?.[0];
+        if (comp?.status?.type?.completed !== true) continue;
+        const eventId = String(ev.id || '');
+        if (!eventId || (excludeEventId && eventId === excludeEventId) || map.has(eventId)) continue;
 
-    const enriched = await Promise.all(
-      completed.map(async (ev): Promise<RecentMatchStat | null> => {
-        const comp = ev.competitions?.[0];
         const competitors: any[] = comp?.competitors || [];
         const teamEntry = competitors.find((c) => String(c?.team?.id || c?.id) === String(teamId));
         const oppEntry = competitors.find((c) => String(c?.team?.id || c?.id) !== String(teamId));
-        if (!teamEntry || !oppEntry) return null;
+        if (!teamEntry || !oppEntry) continue;
 
         const isHome = teamEntry.homeAway === 'home';
         const teamGoals = parseInt(String(teamEntry.score?.value ?? teamEntry.score ?? '0'), 10) || 0;
         const opponentGoals = parseInt(String(oppEntry.score?.value ?? oppEntry.score ?? '0'), 10) || 0;
-        const result: 'W' | 'D' | 'L' =
-          teamGoals > opponentGoals ? 'W' : teamGoals < opponentGoals ? 'L' : 'D';
+        const competition = ev.seasonType?.name || comp?.league?.name || leagueCode.toUpperCase();
+        const isFriendly = /friendly|friendlies/i.test(competition);
+        const seasonYear = typeof ev.season?.year === 'number' ? ev.season.year : undefined;
 
-        let possessionPct: number | undefined;
-        let totalShots: number | undefined;
-        let shotsOnTarget: number | undefined;
-        let corners: number | undefined;
-        let closingMoneylineDecimal: number | undefined;
-        let estXgFor: number | undefined;
-        let estXgAgainst: number | undefined;
-        let preMatchWinShare: number | undefined;
-        let redCards: number | undefined;
-        let opponentRedCards: number | undefined;
-
-        const eventId = String(ev.id || '');
-        if (eventId) {
-          const sum = await fetchJsonWithTimeout(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`,
-            5500
-          );
-          const boxTeams: any[] = sum?.boxscore?.teams || [];
-          const myBox = boxTeams.find((bt) => String(bt?.team?.id) === String(teamId));
-          const oppBox = boxTeams.find((bt) => String(bt?.team?.id) !== String(teamId));
-
-          if (myBox?.statistics) {
-            possessionPct = parseStatNumber(myBox.statistics, ['possessionPct']);
-            totalShots = parseStatNumber(myBox.statistics, ['totalShots']);
-            shotsOnTarget = parseStatNumber(myBox.statistics, ['shotsOnTarget']);
-            corners = parseStatNumber(myBox.statistics, ['wonCorners']);
-            redCards = parseStatNumber(myBox.statistics, ['redCards']);
-
-            const xg = computeShotXgProxy({
-              totalShots,
-              shotsOnTarget,
-              blockedShots: parseStatNumber(myBox.statistics, ['blockedShots']),
-              penaltyKickShots: parseStatNumber(myBox.statistics, ['penaltyKickShots']),
-              wonCorners: corners,
-              accurateCrosses: parseStatNumber(myBox.statistics, ['accurateCrosses'])
-            });
-            if (xg !== null) estXgFor = xg;
-          }
-
-          if (oppBox?.statistics) {
-            opponentRedCards = parseStatNumber(oppBox.statistics, ['redCards']);
-            const xgA = computeShotXgProxy({
-              totalShots: parseStatNumber(oppBox.statistics, ['totalShots']),
-              shotsOnTarget: parseStatNumber(oppBox.statistics, ['shotsOnTarget']),
-              blockedShots: parseStatNumber(oppBox.statistics, ['blockedShots']),
-              penaltyKickShots: parseStatNumber(oppBox.statistics, ['penaltyKickShots']),
-              wonCorners: parseStatNumber(oppBox.statistics, ['wonCorners']),
-              accurateCrosses: parseStatNumber(oppBox.statistics, ['accurateCrosses'])
-            });
-            if (xgA !== null) estXgAgainst = xgA;
-          }
-
-          const oddsObj = sum?.odds?.[0];
-          const homeDec = americanToDecimal(oddsObj?.homeTeamOdds?.moneyLine);
-          const awayDec = americanToDecimal(oddsObj?.awayTeamOdds?.moneyLine);
-          const drawDec = americanToDecimal(oddsObj?.drawOdds?.moneyLine);
-
-          const myDec = isHome ? homeDec : awayDec;
-          if (myDec) closingMoneylineDecimal = myDec;
-
-          if (homeDec && drawDec && awayDec && homeDec > 1.01 && drawDec > 1.01 && awayDec > 1.01) {
-            const { probs } = removeVigPowerMethod([homeDec, drawDec, awayDec]);
-            const winProb = isHome ? probs[0] : probs[2];
-            const drawProb = probs[1];
-            preMatchWinShare = Number(clamp(winProb + 0.5 * drawProb, 0.05, 0.95).toFixed(4));
-          }
-        }
-
-        return {
+        map.set(eventId, {
           eventId,
           date: ev.date || '',
-          competition: ev.seasonType?.name || comp?.league?.name || leagueCode.toUpperCase(),
-          isHome,
-          opponent: oppEntry.team?.displayName || oppEntry.team?.shortDisplayName || 'Opponent',
-          opponentLogo: oppEntry.team?.logos?.[0]?.href || oppEntry.team?.logo,
+          competition,
+          seasonYear,
           teamGoals,
           opponentGoals,
-          result,
-          possessionPct,
-          totalShots,
-          shotsOnTarget,
-          corners,
-          closingMoneylineDecimal,
-          estXgFor,
-          estXgAgainst,
-          preMatchWinShare,
-          redCards,
-          opponentRedCards
-        };
-      })
-    );
+          isFriendly,
+          rawEvent: ev,
+          isHome,
+          oppEntry
+        });
+      }
+      return Array.from(map.values()).sort(
+        (a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
+      );
+    };
 
-    const valid = enriched.filter((x): x is RecentMatchStat => Boolean(x));
-    teamRecentCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, data: valid });
-    const filtered = excludeEventId ? valid.filter((g) => g.eventId !== excludeEventId) : valid;
-    return filtered.slice(0, 10);
+    let candidates = extractCompletedCandidates(rawEvents);
+
+    // Early-season fallback: if fewer than 12 competitive matches exist in current schedule,
+    // also fetch the prior season so the adaptive selector can stabilize estimates across the break.
+    const currentCompCount = candidates.filter((c) => !c.isFriendly).length;
+    if (currentCompCount < 12) {
+      const inferredSeason =
+        candidates[0]?.seasonYear ?? new Date(referenceDateMs).getUTCFullYear();
+      if (inferredSeason > 2015) {
+        let priorEvents = await fetchScheduleEvents(activeScope, inferredSeason - 1);
+        if (priorEvents.length === 0 && activeScope === 'all') {
+          priorEvents = await fetchScheduleEvents(leagueCode, inferredSeason - 1);
+        }
+        if (priorEvents.length > 0) {
+          candidates = extractCompletedCandidates([...rawEvents, ...priorEvents]);
+        }
+      }
+    }
+
+    const windowSelection = selectOptimalMatchWindow(candidates, referenceDateMs);
+    const chosen = windowSelection.selected;
+
+    // Enrich selected matches in parallel waves of 10 to stay fast and friendly to ESPN
+    const enriched: RecentMatchStat[] = [];
+    const CHUNK_SIZE = 10;
+    for (let start = 0; start < chosen.length; start += CHUNK_SIZE) {
+      const chunk = chosen.slice(start, start + CHUNK_SIZE);
+      const chunkResults = await Promise.all(
+        chunk.map(async (item): Promise<RecentMatchStat> => {
+          const {
+            eventId,
+            date,
+            competition,
+            teamGoals,
+            opponentGoals,
+            isHome,
+            oppEntry,
+            isPriorSeason
+          } = item;
+          const result: 'W' | 'D' | 'L' =
+            teamGoals > opponentGoals ? 'W' : teamGoals < opponentGoals ? 'L' : 'D';
+
+          let possessionPct: number | undefined;
+          let totalShots: number | undefined;
+          let shotsOnTarget: number | undefined;
+          let corners: number | undefined;
+          let closingMoneylineDecimal: number | undefined;
+          let estXgFor: number | undefined;
+          let estXgAgainst: number | undefined;
+          let preMatchWinShare: number | undefined;
+          let redCards: number | undefined;
+          let opponentRedCards: number | undefined;
+
+          if (eventId) {
+            const sum = await fetchJsonWithTimeout(
+              `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`,
+              5500
+            );
+            const boxTeams: any[] = sum?.boxscore?.teams || [];
+            const myBox = boxTeams.find((bt) => String(bt?.team?.id) === String(teamId));
+            const oppBox = boxTeams.find((bt) => String(bt?.team?.id) !== String(teamId));
+
+            if (myBox?.statistics) {
+              possessionPct = parseStatNumber(myBox.statistics, ['possessionPct']);
+              totalShots = parseStatNumber(myBox.statistics, ['totalShots']);
+              shotsOnTarget = parseStatNumber(myBox.statistics, ['shotsOnTarget']);
+              corners = parseStatNumber(myBox.statistics, ['wonCorners']);
+              redCards = parseStatNumber(myBox.statistics, ['redCards']);
+
+              const xg = computeShotXgProxy({
+                totalShots,
+                shotsOnTarget,
+                blockedShots: parseStatNumber(myBox.statistics, ['blockedShots']),
+                penaltyKickShots: parseStatNumber(myBox.statistics, ['penaltyKickShots']),
+                wonCorners: corners,
+                accurateCrosses: parseStatNumber(myBox.statistics, ['accurateCrosses'])
+              });
+              if (xg !== null) estXgFor = xg;
+            }
+
+            if (oppBox?.statistics) {
+              opponentRedCards = parseStatNumber(oppBox.statistics, ['redCards']);
+              const xgA = computeShotXgProxy({
+                totalShots: parseStatNumber(oppBox.statistics, ['totalShots']),
+                shotsOnTarget: parseStatNumber(oppBox.statistics, ['shotsOnTarget']),
+                blockedShots: parseStatNumber(oppBox.statistics, ['blockedShots']),
+                penaltyKickShots: parseStatNumber(oppBox.statistics, ['penaltyKickShots']),
+                wonCorners: parseStatNumber(oppBox.statistics, ['wonCorners']),
+                accurateCrosses: parseStatNumber(oppBox.statistics, ['accurateCrosses'])
+              });
+              if (xgA !== null) estXgAgainst = xgA;
+            }
+
+            const oddsObj = sum?.odds?.[0];
+            const homeDec = americanToDecimal(oddsObj?.homeTeamOdds?.moneyLine);
+            const awayDec = americanToDecimal(oddsObj?.awayTeamOdds?.moneyLine);
+            const drawDec = americanToDecimal(oddsObj?.drawOdds?.moneyLine);
+
+            const myDec = isHome ? homeDec : awayDec;
+            if (myDec) closingMoneylineDecimal = myDec;
+
+            if (homeDec && drawDec && awayDec && homeDec > 1.01 && drawDec > 1.01 && awayDec > 1.01) {
+              const { probs } = removeVigPowerMethod([homeDec, drawDec, awayDec]);
+              const winProb = isHome ? probs[0] : probs[2];
+              const drawProb = probs[1];
+              preMatchWinShare = Number(clamp(winProb + 0.5 * drawProb, 0.05, 0.95).toFixed(4));
+            }
+          }
+
+          return {
+            eventId,
+            date,
+            competition,
+            isHome,
+            opponent: oppEntry.team?.displayName || oppEntry.team?.shortDisplayName || 'Opponent',
+            opponentLogo: oppEntry.team?.logos?.[0]?.href || oppEntry.team?.logo,
+            teamGoals,
+            opponentGoals,
+            result,
+            possessionPct,
+            totalShots,
+            shotsOnTarget,
+            corners,
+            closingMoneylineDecimal,
+            estXgFor,
+            estXgAgainst,
+            preMatchWinShare,
+            redCards,
+            opponentRedCards,
+            isPriorSeason
+          };
+        })
+      );
+      enriched.push(...chunkResults);
+    }
+
+    const payload = {
+      games: enriched,
+      effectiveWeight: windowSelection.effectiveWeight,
+      goalVolatility: windowSelection.goalVolatility
+    };
+    teamRecentCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, data: payload });
+    return payload;
   }
 
   /**
@@ -1501,8 +1731,9 @@ export class MatchAnalyticsService {
         : Promise.resolve(null);
 
     let summary: any = null;
-    let homeRecentGames: RecentMatchStat[] = [];
-    let awayRecentGames: RecentMatchStat[] = [];
+    const emptyTeamWindow = { games: [] as RecentMatchStat[], effectiveWeight: 0, goalVolatility: 1.0 };
+    let homeWindow = emptyTeamWindow;
+    let awayWindow = emptyTeamWindow;
     const emptyLiveOdds: LiveOddsMap = {
       provider: null,
       odds: {},
@@ -1514,6 +1745,7 @@ export class MatchAnalyticsService {
     let liveOddsData: LiveOddsMap = emptyLiveOdds;
     let standingsSnapshot: LeagueStandingsSnapshot;
 
+    // Fetch summary first if team IDs are missing; otherwise fetch everything in parallel using Date.now()
     if (!homeTeamId || !awayTeamId) {
       summary = await fetchSummary();
       const competitors: any[] = summary?.header?.competitions?.[0]?.competitors || [];
@@ -1522,20 +1754,27 @@ export class MatchAnalyticsService {
       if (!homeTeamId && h?.id) homeTeamId = String(h.id);
       if (!awayTeamId && a?.id) awayTeamId = String(a.id);
 
-      [homeRecentGames, awayRecentGames, liveOddsData, standingsSnapshot] = await Promise.all([
-        homeTeamId ? this.fetchTeamLast10Games(leagueCode, homeTeamId, cleanEventId) : Promise.resolve([]),
-        awayTeamId ? this.fetchTeamLast10Games(leagueCode, awayTeamId, cleanEventId) : Promise.resolve([]),
+      const initialKickoffMs = new Date(summary?.header?.competitions?.[0]?.date || '').getTime();
+      const refMs = Number.isFinite(initialKickoffMs) && initialKickoffMs > 0 ? initialKickoffMs : Date.now();
+
+      [homeWindow, awayWindow, liveOddsData, standingsSnapshot] = await Promise.all([
+        homeTeamId
+          ? this.fetchAdaptiveTeamRecentGames(leagueCode, homeTeamId, refMs, cleanEventId)
+          : Promise.resolve(emptyTeamWindow),
+        awayTeamId
+          ? this.fetchAdaptiveTeamRecentGames(leagueCode, awayTeamId, refMs, cleanEventId)
+          : Promise.resolve(emptyTeamWindow),
         hasNumericEvent
           ? this.fetchLiveUpcomingOdds(leagueCode, cleanEventId, homeTeamId, awayTeamId)
           : Promise.resolve<LiveOddsMap>(emptyLiveOdds),
         this.fetchLeagueStandings(leagueCode, summary)
       ]);
     } else {
-      // Maximize parallelism when IDs are already known
-      [summary, homeRecentGames, awayRecentGames, liveOddsData, standingsSnapshot] = await Promise.all([
+      const nowMs = Date.now();
+      [summary, homeWindow, awayWindow, liveOddsData, standingsSnapshot] = await Promise.all([
         fetchSummary(),
-        this.fetchTeamLast10Games(leagueCode, homeTeamId, cleanEventId),
-        this.fetchTeamLast10Games(leagueCode, awayTeamId, cleanEventId),
+        this.fetchAdaptiveTeamRecentGames(leagueCode, homeTeamId, nowMs, cleanEventId),
+        this.fetchAdaptiveTeamRecentGames(leagueCode, awayTeamId, nowMs, cleanEventId),
         hasNumericEvent
           ? this.fetchLiveUpcomingOdds(leagueCode, cleanEventId, homeTeamId, awayTeamId)
           : Promise.resolve<LiveOddsMap>(emptyLiveOdds),
@@ -1545,6 +1784,9 @@ export class MatchAnalyticsService {
         standingsSnapshot = parseStandingsPayload(summary.standings);
       }
     }
+
+    const homeRecentGames = homeWindow.games;
+    const awayRecentGames = awayWindow.games;
 
     // Fallback: if Core API /odds didn't return main lines, recover live DraftKings lines from summary.odds[0]
     const sumOdds = summary?.odds?.[0];
@@ -1654,19 +1896,19 @@ export class MatchAnalyticsService {
     let lambdaAway = lambdaHistAway;
 
     if (mktCal) {
-      const minGames = Math.min(homeRecentGames.length, awayRecentGames.length);
+      const minEffWeight = Math.min(homeWindow.effectiveWeight, awayWindow.effectiveWeight);
       const totalGames = homeRecentGames.length + awayRecentGames.length;
       const gamesWithBox = [...homeRecentGames, ...awayRecentGames].filter(
         (g) => typeof g.estXgFor === 'number'
       ).length;
       const boxRatio = totalGames > 0 ? gamesWithBox / totalGames : 0;
 
-      // Full 10-game boxscore dataset -> 70% independent model / 30% market wisdom (injuries/lineups)
+      // Full adaptive information window (effective weight >= 12) + boxscores -> up to 72% independent model
       // Sparse dataset -> smoothly shifts more trust toward sharp closing market
       const wHist =
-        minGames === 0
+        minEffWeight <= 0
           ? 0.25
-          : clamp(0.38 + 0.26 * (minGames / 10) + 0.06 * boxRatio, 0.38, 0.70);
+          : clamp(0.36 + 0.30 * Math.min(1, minEffWeight / 12) + 0.06 * boxRatio, 0.36, 0.72);
 
       lambdaHome = wHist * lambdaHistHome + (1 - wHist) * mktCal.lambdaHome;
       lambdaAway = wHist * lambdaHistAway + (1 - wHist) * mktCal.lambdaAway;
@@ -1717,11 +1959,11 @@ export class MatchAnalyticsService {
           homeStats.avgXgFor !== null && homeStats.avgXgFor !== undefined
             ? `${homeStats.avgXgFor.toFixed(2)} est. xG (${homeStats.avgGoalsFor.toFixed(1)} GPG)`
             : `${homeStats.avgGoalsFor.toFixed(1)} GPG`
-        } and ${input.awayTeam}'s ${
+        } (${homeStats.gamesAnalyzed} matches) and ${input.awayTeam}'s ${
           awayStats.avgXgFor !== null && awayStats.avgXgFor !== undefined
             ? `${awayStats.avgXgFor.toFixed(2)} est. xG (${awayStats.avgGoalsFor.toFixed(1)} GPG)`
             : `${awayStats.avgGoalsFor.toFixed(1)} GPG`
-        } over their last 10 matches.`
+        } (${awayStats.gamesAnalyzed} matches).`
       : '';
 
     const response: MatchAnalyticsResponse = {
@@ -1744,7 +1986,15 @@ export class MatchAnalyticsService {
       awayStats,
       leagueAvgGoals: leagueAvg,
       isNeutralSite,
-      h2hSummary
+      h2hSummary,
+      sampleWindow: {
+        homeMatches: homeRecentGames.length,
+        awayMatches: awayRecentGames.length,
+        homeEffectiveWeight: homeWindow.effectiveWeight,
+        awayEffectiveWeight: awayWindow.effectiveWeight,
+        homeVolatility: homeWindow.goalVolatility,
+        awayVolatility: awayWindow.goalVolatility
+      }
     };
 
     analyticsCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, data: response });

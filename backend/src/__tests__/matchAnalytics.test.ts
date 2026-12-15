@@ -12,7 +12,8 @@ import {
   invertMarketLambdas,
   computeShotXgProxy,
   computeRiskAdjustedValueScore,
-  computeQuarterKelly
+  computeQuarterKelly,
+  selectOptimalMatchWindow
 } from '../services/analytics/matchAnalyticsService';
 
 test('MatchAnalytics: americanToDecimal converts positive and negative American odds', () => {
@@ -254,4 +255,87 @@ test('MatchAnalytics: calculateMatchMarkets never returns null odds even when li
     assert.ok(m.decimalOdds !== null && m.decimalOdds > 1.0, `Expected non-null odd for ${m.code}`);
     assert.equal(m.oddsSource, 'calibrated');
   }
+});
+
+test('MatchAnalytics: selectOptimalMatchWindow adapts sample size to goal volatility, friendlies, and season boundaries', () => {
+  const refMs = new Date('2026-12-15T12:00:00Z').getTime();
+  const makeDate = (daysAgo: number) => new Date(refMs - daysAgo * 86400000).toISOString();
+
+  // 1. Steady low-variance team vs chaotic high-variance team (24 matches over 120 days)
+  const steadyCandidates = Array.from({ length: 24 }, (_, i) => ({
+    eventId: `s_${i}`,
+    date: makeDate((i + 1) * 5),
+    competition: 'Premier League',
+    seasonYear: 2026,
+    teamGoals: i % 2 === 0 ? 1 : 2,
+    opponentGoals: i % 3 === 0 ? 1 : 0,
+    isFriendly: false
+  }));
+  const chaoticCandidates = Array.from({ length: 24 }, (_, i) => ({
+    eventId: `c_${i}`,
+    date: makeDate((i + 1) * 5),
+    competition: 'Premier League',
+    seasonYear: 2026,
+    teamGoals: [5, 0, 4, 1, 0, 5, 3, 0, 4, 1, 5, 0][i % 12],
+    opponentGoals: [0, 4, 3, 0, 5, 2, 0, 4, 1, 5, 2, 0][i % 12],
+    isFriendly: false
+  }));
+
+  const steadyWin = selectOptimalMatchWindow(steadyCandidates, refMs);
+  const chaoticWin = selectOptimalMatchWindow(chaoticCandidates, refMs);
+  assert.ok(steadyWin.selected.length >= 12 && steadyWin.selected.length <= 17);
+  assert.ok(chaoticWin.selected.length > steadyWin.selected.length);
+  assert.ok(chaoticWin.selected.length <= 22);
+
+  // 2. Stale pre-season friendlies (> 45 days old) are skipped when competitive games exist
+  const withFriendlies = [
+    ...steadyCandidates.slice(0, 14),
+    {
+      eventId: 'fr_1',
+      date: makeDate(95),
+      competition: 'Club Friendly',
+      seasonYear: 2026,
+      teamGoals: 6,
+      opponentGoals: 0,
+      isFriendly: true
+    }
+  ];
+  const friendRes = selectOptimalMatchWindow(withFriendlies, refMs);
+  assert.ok(!friendRes.selected.some((g) => g.eventId === 'fr_1'));
+
+  // 3. Mid-season (14 current-season games) stops cleanly at summer season boundary
+  const midSeasonWithPrior = [
+    ...steadyCandidates.slice(0, 14),
+    {
+      eventId: 'prior_1',
+      date: makeDate(190),
+      competition: 'Premier League',
+      seasonYear: 2025,
+      teamGoals: 2,
+      opponentGoals: 2,
+      isFriendly: false
+    }
+  ];
+  const midRes = selectOptimalMatchWindow(midSeasonWithPrior, refMs);
+  assert.equal(midRes.crossedSeasonBoundary, false);
+  assert.ok(!midRes.selected.some((g) => g.eventId === 'prior_1'));
+
+  // 4. Early season (only 4 current-season games) reaches across boundary & marks prior-season games
+  const earlySeason = [
+    ...steadyCandidates.slice(0, 4),
+    ...Array.from({ length: 12 }, (_, i) => ({
+      eventId: `prev_${i}`,
+      date: makeDate(95 + i * 6),
+      competition: 'Premier League',
+      seasonYear: 2025,
+      teamGoals: 1,
+      opponentGoals: 1,
+      isFriendly: false
+    }))
+  ];
+  const earlyRes = selectOptimalMatchWindow(earlySeason, refMs);
+  assert.equal(earlyRes.crossedSeasonBoundary, true);
+  assert.ok(earlyRes.selected.length >= 10);
+  assert.equal(earlyRes.selected[0].isPriorSeason, false);
+  assert.equal(earlyRes.selected[earlyRes.selected.length - 1].isPriorSeason, true);
 });

@@ -24,7 +24,7 @@ type SortMode = 'VALUE' | 'HIGH_PROB' | 'LOW_PROB';
 
 const TABS = [
   { id: 'PROBABILITIES', label: 'Probabilities' },
-  { id: 'LAST10', label: 'Last 10' },
+  { id: 'RECENT', label: 'Recent' },
   { id: 'COMPARE', label: 'Stats' }
 ] as const;
 
@@ -425,7 +425,7 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({
           </ScrollView>
         </View>
 
-        {/* PAGE 2: Last 10 Results for Each Team */}
+        {/* PAGE 2: Adaptive Recent Matches for Each Team */}
         <View style={[styles.page, { width: pagerWidth }]}>
           <ScrollView
             style={styles.scroll}
@@ -467,6 +467,12 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({
                 </Text>
               </TouchableOpacity>
             </View>
+
+            {activeRecentGames.length > 0 && (
+              <Text style={styles.windowCaption}>
+                {activeRecentGames.length} previous matches selected for optimal model fit
+              </Text>
+            )}
 
             {activeRecentGames.length === 0 ? (
               <View style={styles.emptyRecentBox}>
@@ -1011,6 +1017,13 @@ const styles = StyleSheet.create({
   },
   teamToggleTextActive: {
     color: THEME.colors.primary
+  },
+  windowCaption: {
+    fontFamily: MONO_FONT,
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.colors.textMuted,
+    textAlign: 'center'
   },
   emptyRecentBox: {
     paddingVertical: 28,

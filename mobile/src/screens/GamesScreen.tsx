@@ -1490,7 +1490,7 @@ export const GamesScreen: React.FC<{
             <Text style={styles.aiLoadingSubtitle}>
               {isCorrectScoreMode
                 ? 'Analyzing team stats and scoreline models...'
-                : 'Fetching last 10 games, possession, shots & live odds...'}
+                : 'Analyzing recent matches, xG, standings & live odds...'}
             </Text>
           </View>
         </View>

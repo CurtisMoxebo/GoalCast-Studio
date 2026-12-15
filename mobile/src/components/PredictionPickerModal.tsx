@@ -10,7 +10,10 @@ import {
   ActivityIndicator,
   Animated,
   KeyboardAvoidingView,
-  Platform
+  Platform,
+  Dimensions,
+  NativeSyntheticEvent,
+  NativeScrollEvent
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../constants/theme';
@@ -32,6 +35,12 @@ interface PredictionPickerModalProps {
   onConfirm: (selections: PredictionSelection[]) => void;
   onReasonChange: (reason: string) => void;
 }
+
+const MARKET_TABS = [
+  { id: 'RESULT', label: '🏆 Result' },
+  { id: 'GOALS', label: '⚽ Goals' },
+  { id: 'CORNERS', label: '🚩 Corners' }
+] as const;
 
 const GOAL_TOTALS = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5];
 const TEAM_GOAL_TOTALS = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
@@ -131,13 +140,18 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
   onConfirm,
   onReasonChange
 }) => {
-  const [activeTab, setActiveTab] = useState<'RESULT' | 'GOALS' | 'CORNERS'>('RESULT');
+  const [activeTabIndex, setActiveTabIndex] = useState(0);
+  const [pagerWidth, setPagerWidth] = useState<number>(Dimensions.get('window').width);
+  const [tabTrackWidth, setTabTrackWidth] = useState<number>(0);
+  const pagerRef = useRef<any>(null);
+  const tabScrollX = useRef(new Animated.Value(0)).current;
+
   const [selectedCodes, setSelectedCodes] = useState<string[]>(
     currentSelections.map((s) => s.code)
   );
   const [isGeneratingReason, setIsGeneratingReason] = useState(false);
 
-  // Animated in-modal Statistics View state
+  // Animated Statistics View state
   const [showStatsView, setShowStatsView] = useState(false);
   const [analyticsData, setAnalyticsData] = useState<MatchAnalyticsResponse | null>(null);
   const [isLoadingStats, setIsLoadingStats] = useState(false);
@@ -146,12 +160,32 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
 
   const animateViewTransition = (toStats: boolean) => {
     setShowStatsView(toStats);
+    if (!toStats) {
+      // Keep tab indicator synchronized when returning from Stats view
+      tabScrollX.setValue(activeTabIndex * pagerWidth);
+    }
     viewAnim.setValue(0);
     Animated.timing(viewAnim, {
       toValue: 1,
       duration: 240,
       useNativeDriver: true
     }).start();
+  };
+
+  const handleSelectMarketTab = (index: number) => {
+    setActiveTabIndex(index);
+    pagerRef.current?.scrollTo({ x: index * pagerWidth, animated: true });
+  };
+
+  const handlePagerMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offsetX = e.nativeEvent.contentOffset.x;
+    const nextIdx = Math.max(
+      0,
+      Math.min(MARKET_TABS.length - 1, Math.round(offsetX / Math.max(1, pagerWidth)))
+    );
+    if (nextIdx !== activeTabIndex) {
+      setActiveTabIndex(nextIdx);
+    }
   };
 
   const loadMatchStats = async (targetGame: UpcomingGame) => {
@@ -179,12 +213,14 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
     }
   };
 
-  // Sync state when modal becomes visible
+  // Sync state when page opens for a game
   React.useEffect(() => {
     if (visible) {
       setSelectedCodes(currentSelections.map((s) => s.code));
       setIsGeneratingReason(false);
       setShowStatsView(false);
+      setActiveTabIndex(0);
+      tabScrollX.setValue(0);
       viewAnim.setValue(1);
       if (game && analyticsData?.gameId !== game.id) {
         setAnalyticsData(null);
@@ -299,7 +335,15 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
     updateSelectionsAndSave(next);
   };
 
-  const filteredOptions = availableOptions.filter((opt) => opt.category === activeTab);
+  const tabItemWidth = tabTrackWidth > 6 ? (tabTrackWidth - 6) / MARKET_TABS.length : 0;
+  const indicatorTranslateX =
+    tabItemWidth > 0 && pagerWidth > 0
+      ? tabScrollX.interpolate({
+          inputRange: [0, pagerWidth, pagerWidth * 2],
+          outputRange: [0, tabItemWidth, tabItemWidth * 2],
+          extrapolate: 'clamp'
+        })
+      : 0;
 
   const renderOverUnderTable = (
     title: string,
@@ -518,264 +562,343 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
             )}
           </View>
 
-          {/* Category Tabs: Result, Goals, Corners */}
-          <View style={styles.tabBar}>
-            {(['RESULT', 'GOALS', 'CORNERS'] as const).map((tab) => {
-              const isActive = activeTab === tab;
-              return (
-                <TouchableOpacity
-                  key={tab}
-                  style={[styles.tabButton, isActive && styles.tabButtonActive]}
-                  onPress={() => setActiveTab(tab)}
-                >
-                  <Text style={[styles.tabText, isActive && styles.tabTextActive]}>
-                    {tab === 'RESULT' ? '🏆 Result' : tab === 'GOALS' ? '⚽ Goals' : '🚩 Corners'}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+          {/* Swipeable Category Tabs: Result, Goals, Corners with Finger-Tracking Indicator */}
+          <View style={styles.tabBarOuter}>
+            <View
+              style={styles.tabBarTrack}
+              onLayout={(e) => {
+                const w = e.nativeEvent.layout.width;
+                if (w > 0 && Math.abs(w - tabTrackWidth) > 1) {
+                  setTabTrackWidth(w);
+                }
+              }}
+            >
+              {tabItemWidth > 0 && (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.tabSliderPill,
+                    {
+                      width: tabItemWidth,
+                      transform: [{ translateX: indicatorTranslateX }]
+                    }
+                  ]}
+                />
+              )}
+              {MARKET_TABS.map((tab, idx) => {
+                const isActive = activeTabIndex === idx;
+                return (
+                  <TouchableOpacity
+                    key={tab.id}
+                    style={styles.tabButton}
+                    onPress={() => handleSelectMarketTab(idx)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.tabText, isActive && styles.tabTextActive]}>
+                      {tab.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
 
-          {/* Options Content */}
-          <ScrollView style={styles.optionsList} contentContainerStyle={styles.optionsListContent}>
-            {activeTab === 'RESULT' ? (
-              <View style={styles.resultGroupsContainer}>
-                {/* 1. Match Result (1X2) - 3 Buttons: [Home Win | Draw | Away Win] */}
-                <View style={styles.groupSection}>
-                  <Text style={styles.groupSectionTitle}>Match Result</Text>
-                  <View style={styles.segmentedRow}>
-                    {[
-                      { code: '1', title: 'Home Win', subtitle: game.homeTeam },
-                      { code: 'X', title: 'Draw', subtitle: 'Draw' },
-                      { code: '2', title: 'Away Win', subtitle: game.awayTeam }
-                    ].map((item) => {
-                      const isSelected = selectedCodes.includes(item.code);
-                      return (
-                        <TouchableOpacity
-                          key={item.code}
-                          style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
-                          onPress={() => toggleSelection(item.code)}
-                          activeOpacity={0.7}
-                        >
-                          <Text
-                            style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
-                            numberOfLines={2}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text
-                            style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.subtitle}
-                          </Text>
-                          {isSelected && <View style={styles.segmentActiveDot} />}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
+          {/* Horizontal Swipeable Pager across Result / Goals / Corners */}
+          <View
+            style={styles.pagerWrap}
+            onLayout={(e) => {
+              const w = e.nativeEvent.layout.width;
+              if (w > 0 && Math.abs(w - pagerWidth) > 1) {
+                setPagerWidth(w);
+                if (activeTabIndex > 0) {
+                  pagerRef.current?.scrollTo({ x: activeTabIndex * w, animated: false });
+                  tabScrollX.setValue(activeTabIndex * w);
+                }
+              }
+            }}
+          >
+            <Animated.ScrollView
+              ref={pagerRef}
+              horizontal
+              pagingEnabled
+              bounces={false}
+              showsHorizontalScrollIndicator={false}
+              scrollEventThrottle={16}
+              contentOffset={{ x: activeTabIndex * pagerWidth, y: 0 }}
+              onMomentumScrollEnd={handlePagerMomentumEnd}
+              onScroll={Animated.event(
+                [{ nativeEvent: { contentOffset: { x: tabScrollX } } }],
+                { useNativeDriver: true }
+              )}
+              style={styles.pager}
+            >
+              {/* PAGE 1: RESULT */}
+              <View style={{ width: pagerWidth, flex: 1 }}>
+                <ScrollView
+                  style={styles.optionsList}
+                  contentContainerStyle={styles.optionsListContent}
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator={false}
+                >
+                  <View style={styles.resultGroupsContainer}>
+                    {/* 1. Match Result (1X2) - 3 Buttons: [Home Win | Draw | Away Win] */}
+                    <View style={styles.groupSection}>
+                      <Text style={styles.groupSectionTitle}>Match Result</Text>
+                      <View style={styles.segmentedRow}>
+                        {[
+                          { code: '1', title: 'Home Win', subtitle: game.homeTeam },
+                          { code: 'X', title: 'Draw', subtitle: 'Draw' },
+                          { code: '2', title: 'Away Win', subtitle: game.awayTeam }
+                        ].map((item) => {
+                          const isSelected = selectedCodes.includes(item.code);
+                          return (
+                            <TouchableOpacity
+                              key={item.code}
+                              style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
+                              onPress={() => toggleSelection(item.code)}
+                              activeOpacity={0.7}
+                            >
+                              <Text
+                                style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
+                                numberOfLines={2}
+                              >
+                                {item.title}
+                              </Text>
+                              <Text
+                                style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.subtitle}
+                              </Text>
+                              {isSelected && <View style={styles.segmentActiveDot} />}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
 
-                {/* 2. Double Chance - 3 Buttons: [Home or Draw | Away or Draw | Home or Away] */}
-                <View style={styles.groupSection}>
-                  <Text style={styles.groupSectionTitle}>Double Chance</Text>
-                  <View style={styles.segmentedRow}>
-                    {[
-                      { code: '1X', title: 'Home or Draw', codeBadge: '1X' },
-                      { code: 'X2', title: 'Away or Draw', codeBadge: 'X2' },
-                      { code: '12', title: 'Home or Away', codeBadge: '12' }
-                    ].map((item) => {
-                      const isSelected = selectedCodes.includes(item.code);
-                      return (
-                        <TouchableOpacity
-                          key={item.code}
-                          style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
-                          onPress={() => toggleSelection(item.code)}
-                          activeOpacity={0.7}
-                        >
-                          <Text
-                            style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
-                            numberOfLines={2}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text
-                            style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.codeBadge}
-                          </Text>
-                          {isSelected && <View style={styles.segmentActiveDot} />}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
+                    {/* 2. Double Chance - 3 Buttons: [Home or Draw | Away or Draw | Home or Away] */}
+                    <View style={styles.groupSection}>
+                      <Text style={styles.groupSectionTitle}>Double Chance</Text>
+                      <View style={styles.segmentedRow}>
+                        {[
+                          { code: '1X', title: 'Home or Draw', codeBadge: '1X' },
+                          { code: 'X2', title: 'Away or Draw', codeBadge: 'X2' },
+                          { code: '12', title: 'Home or Away', codeBadge: '12' }
+                        ].map((item) => {
+                          const isSelected = selectedCodes.includes(item.code);
+                          return (
+                            <TouchableOpacity
+                              key={item.code}
+                              style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
+                              onPress={() => toggleSelection(item.code)}
+                              activeOpacity={0.7}
+                            >
+                              <Text
+                                style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
+                                numberOfLines={2}
+                              >
+                                {item.title}
+                              </Text>
+                              <Text
+                                style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.codeBadge}
+                              </Text>
+                              {isSelected && <View style={styles.segmentActiveDot} />}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
 
-                {/* 3. Draw No Bet - 2 Buttons: [Home Draw No Bet | Away Draw No Bet] */}
-                <View style={styles.groupSection}>
-                  <Text style={styles.groupSectionTitle}>Draw No Bet (DNB)</Text>
-                  <View style={styles.segmentedRow}>
-                    {[
-                      { code: '1 DNB', title: 'Home Draw No Bet', subtitle: `${game.homeTeam}` },
-                      { code: '2 DNB', title: 'Away Draw No Bet', subtitle: `${game.awayTeam}` }
-                    ].map((item) => {
-                      const isSelected = selectedCodes.includes(item.code);
-                      return (
-                        <TouchableOpacity
-                          key={item.code}
-                          style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
-                          onPress={() => toggleSelection(item.code)}
-                          activeOpacity={0.7}
-                        >
-                          <Text
-                            style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
-                            numberOfLines={2}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text
-                            style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.subtitle}
-                          </Text>
-                          {isSelected && <View style={styles.segmentActiveDot} />}
-                        </TouchableOpacity>
-                      );
-                    })}
+                    {/* 3. Draw No Bet - 2 Buttons: [Home Draw No Bet | Away Draw No Bet] */}
+                    <View style={styles.groupSection}>
+                      <Text style={styles.groupSectionTitle}>Draw No Bet (DNB)</Text>
+                      <View style={styles.segmentedRow}>
+                        {[
+                          { code: '1 DNB', title: 'Home Draw No Bet', subtitle: `${game.homeTeam}` },
+                          { code: '2 DNB', title: 'Away Draw No Bet', subtitle: `${game.awayTeam}` }
+                        ].map((item) => {
+                          const isSelected = selectedCodes.includes(item.code);
+                          return (
+                            <TouchableOpacity
+                              key={item.code}
+                              style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
+                              onPress={() => toggleSelection(item.code)}
+                              activeOpacity={0.7}
+                            >
+                              <Text
+                                style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
+                                numberOfLines={2}
+                              >
+                                {item.title}
+                              </Text>
+                              <Text
+                                style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.subtitle}
+                              </Text>
+                              {isSelected && <View style={styles.segmentActiveDot} />}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
                   </View>
-                </View>
+                </ScrollView>
               </View>
-            ) : activeTab === 'GOALS' ? (
-              <View style={styles.resultGroupsContainer}>
-                {/* 1. Both Teams to Score (BTTS) - 2 Buttons: [Yes | No] */}
-                <View style={styles.groupSection}>
-                  <Text style={styles.groupSectionTitle}>Both Teams to Score (BTTS)</Text>
-                  <View style={styles.segmentedRow}>
-                    {[
-                      { code: 'BTTS_YES', title: 'Yes', subtitle: 'Both score' },
-                      { code: 'BTTS_NO', title: 'No', subtitle: 'Clean sheet' }
-                    ].map((item) => {
-                      const isSelected = selectedCodes.includes(item.code);
-                      return (
-                        <TouchableOpacity
-                          key={item.code}
-                          style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
-                          onPress={() => toggleSelection(item.code)}
-                          activeOpacity={0.7}
-                        >
-                          <Text
-                            style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text
-                            style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.subtitle}
-                          </Text>
-                          {isSelected && <View style={styles.segmentActiveDot} />}
-                        </TouchableOpacity>
-                      );
-                    })}
+
+              {/* PAGE 2: GOALS */}
+              <View style={{ width: pagerWidth, flex: 1 }}>
+                <ScrollView
+                  style={styles.optionsList}
+                  contentContainerStyle={styles.optionsListContent}
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator={false}
+                >
+                  <View style={styles.resultGroupsContainer}>
+                    {/* 1. Both Teams to Score (BTTS) - 2 Buttons: [Yes | No] */}
+                    <View style={styles.groupSection}>
+                      <Text style={styles.groupSectionTitle}>Both Teams to Score (BTTS)</Text>
+                      <View style={styles.segmentedRow}>
+                        {[
+                          { code: 'BTTS_YES', title: 'Yes', subtitle: 'Both score' },
+                          { code: 'BTTS_NO', title: 'No', subtitle: 'Clean sheet' }
+                        ].map((item) => {
+                          const isSelected = selectedCodes.includes(item.code);
+                          return (
+                            <TouchableOpacity
+                              key={item.code}
+                              style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
+                              onPress={() => toggleSelection(item.code)}
+                              activeOpacity={0.7}
+                            >
+                              <Text
+                                style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.title}
+                              </Text>
+                              <Text
+                                style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.subtitle}
+                              </Text>
+                              {isSelected && <View style={styles.segmentActiveDot} />}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    {/* 2. Team to Score First - 2 Buttons: [Home | Away] */}
+                    <View style={styles.groupSection}>
+                      <Text style={styles.groupSectionTitle}>Team to Score First</Text>
+                      <View style={styles.segmentedRow}>
+                        {[
+                          { code: 'FIRST_GOAL_HOME', title: 'Home', subtitle: game.homeTeam },
+                          { code: 'FIRST_GOAL_AWAY', title: 'Away', subtitle: game.awayTeam }
+                        ].map((item) => {
+                          const isSelected = selectedCodes.includes(item.code);
+                          return (
+                            <TouchableOpacity
+                              key={item.code}
+                              style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
+                              onPress={() => toggleSelection(item.code)}
+                              activeOpacity={0.7}
+                            >
+                              <Text
+                                style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.title}
+                              </Text>
+                              <Text
+                                style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.subtitle}
+                              </Text>
+                              {isSelected && <View style={styles.segmentActiveDot} />}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    {/* 3. Team to Score Last - 2 Buttons: [Home | Away] */}
+                    <View style={styles.groupSection}>
+                      <Text style={styles.groupSectionTitle}>Team to Score Last</Text>
+                      <View style={styles.segmentedRow}>
+                        {[
+                          { code: 'LAST_GOAL_HOME', title: 'Home', subtitle: game.homeTeam },
+                          { code: 'LAST_GOAL_AWAY', title: 'Away', subtitle: game.awayTeam }
+                        ].map((item) => {
+                          const isSelected = selectedCodes.includes(item.code);
+                          return (
+                            <TouchableOpacity
+                              key={item.code}
+                              style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
+                              onPress={() => toggleSelection(item.code)}
+                              activeOpacity={0.7}
+                            >
+                              <Text
+                                style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.title}
+                              </Text>
+                              <Text
+                                style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
+                                numberOfLines={1}
+                              >
+                                {item.subtitle}
+                              </Text>
+                              {isSelected && <View style={styles.segmentActiveDot} />}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    {/* 4. Total Goals Over / Under Table */}
+                    {renderOverUnderTable('Total Goals (Over / Under)', GOAL_TOTALS, '')}
+
+                    {/* 5. Home Team Goals Over / Under Table */}
+                    {renderOverUnderTable(`${game.homeTeam} Goals (Over / Under)`, TEAM_GOAL_TOTALS, 'HOME_')}
+
+                    {/* 6. Away Team Goals Over / Under Table */}
+                    {renderOverUnderTable(`${game.awayTeam} Goals (Over / Under)`, TEAM_GOAL_TOTALS, 'AWAY_')}
                   </View>
-                </View>
-
-                {/* 2. Team to Score First - 2 Buttons: [Home | Away] */}
-                <View style={styles.groupSection}>
-                  <Text style={styles.groupSectionTitle}>Team to Score First</Text>
-                  <View style={styles.segmentedRow}>
-                    {[
-                      { code: 'FIRST_GOAL_HOME', title: 'Home', subtitle: game.homeTeam },
-                      { code: 'FIRST_GOAL_AWAY', title: 'Away', subtitle: game.awayTeam }
-                    ].map((item) => {
-                      const isSelected = selectedCodes.includes(item.code);
-                      return (
-                        <TouchableOpacity
-                          key={item.code}
-                          style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
-                          onPress={() => toggleSelection(item.code)}
-                          activeOpacity={0.7}
-                        >
-                          <Text
-                            style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text
-                            style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.subtitle}
-                          </Text>
-                          {isSelected && <View style={styles.segmentActiveDot} />}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-
-                {/* 3. Team to Score Last - 2 Buttons: [Home | Away] */}
-                <View style={styles.groupSection}>
-                  <Text style={styles.groupSectionTitle}>Team to Score Last</Text>
-                  <View style={styles.segmentedRow}>
-                    {[
-                      { code: 'LAST_GOAL_HOME', title: 'Home', subtitle: game.homeTeam },
-                      { code: 'LAST_GOAL_AWAY', title: 'Away', subtitle: game.awayTeam }
-                    ].map((item) => {
-                      const isSelected = selectedCodes.includes(item.code);
-                      return (
-                        <TouchableOpacity
-                          key={item.code}
-                          style={[styles.segmentBtn, isSelected && styles.segmentBtnSelected]}
-                          onPress={() => toggleSelection(item.code)}
-                          activeOpacity={0.7}
-                        >
-                          <Text
-                            style={[styles.segmentTitle, isSelected && styles.segmentTitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text
-                            style={[styles.segmentSubtitle, isSelected && styles.segmentSubtitleSelected]}
-                            numberOfLines={1}
-                          >
-                            {item.subtitle}
-                          </Text>
-                          {isSelected && <View style={styles.segmentActiveDot} />}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-
-                {/* 4. Total Goals Over / Under Table */}
-                {renderOverUnderTable('Total Goals (Over / Under)', GOAL_TOTALS, '')}
-
-                {/* 5. Home Team Goals Over / Under Table */}
-                {renderOverUnderTable(`${game.homeTeam} Goals (Over / Under)`, TEAM_GOAL_TOTALS, 'HOME_')}
-
-                {/* 6. Away Team Goals Over / Under Table */}
-                {renderOverUnderTable(`${game.awayTeam} Goals (Over / Under)`, TEAM_GOAL_TOTALS, 'AWAY_')}
+                </ScrollView>
               </View>
-            ) : (
-              <View style={styles.resultGroupsContainer}>
-                {/* 1. Total Corners (Over / Under) Table */}
-                {renderOverUnderTable('Total Corners (Over / Under)', CORNER_TOTALS, '', '_CORNERS')}
 
-                {/* 2. Home Team Corners Over / Under Table */}
-                {renderOverUnderTable(`${game.homeTeam} Corners (Over / Under)`, TEAM_CORNER_TOTALS, 'HOME_', '_CORNERS')}
+              {/* PAGE 3: CORNERS */}
+              <View style={{ width: pagerWidth, flex: 1 }}>
+                <ScrollView
+                  style={styles.optionsList}
+                  contentContainerStyle={styles.optionsListContent}
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator={false}
+                >
+                  <View style={styles.resultGroupsContainer}>
+                    {/* 1. Total Corners (Over / Under) Table */}
+                    {renderOverUnderTable('Total Corners (Over / Under)', CORNER_TOTALS, '', '_CORNERS')}
 
-                {/* 3. Away Team Corners Over / Under Table */}
-                {renderOverUnderTable(`${game.awayTeam} Corners (Over / Under)`, TEAM_CORNER_TOTALS, 'AWAY_', '_CORNERS')}
+                    {/* 2. Home Team Corners Over / Under Table */}
+                    {renderOverUnderTable(`${game.homeTeam} Corners (Over / Under)`, TEAM_CORNER_TOTALS, 'HOME_', '_CORNERS')}
+
+                    {/* 3. Away Team Corners Over / Under Table */}
+                    {renderOverUnderTable(`${game.awayTeam} Corners (Over / Under)`, TEAM_CORNER_TOTALS, 'AWAY_', '_CORNERS')}
+                  </View>
+                </ScrollView>
               </View>
-            )}
-          </ScrollView>
+            </Animated.ScrollView>
+          </View>
             </Animated.View>
           )}
 
@@ -869,31 +992,49 @@ const styles = StyleSheet.create({
     color: THEME.colors.accentGold,
     fontWeight: 'bold'
   },
-  tabBar: {
-    flexDirection: 'row',
+  tabBarOuter: {
     paddingHorizontal: 16,
-    marginBottom: 12,
-    borderBottomWidth: 1,
-    borderColor: THEME.colors.cardBorder
+    marginBottom: 12
+  },
+  tabBarTrack: {
+    flexDirection: 'row',
+    position: 'relative',
+    backgroundColor: THEME.colors.surfaceContainer,
+    borderRadius: THEME.borderRadius.full,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    padding: 3,
+    overflow: 'hidden'
+  },
+  tabSliderPill: {
+    position: 'absolute',
+    top: 3,
+    bottom: 3,
+    left: 3,
+    borderRadius: THEME.borderRadius.full,
+    backgroundColor: THEME.colors.primary
   },
   tabButton: {
     flex: 1,
-    paddingVertical: 12,
+    paddingVertical: 9,
     alignItems: 'center',
-    borderBottomWidth: 2,
-    borderColor: 'transparent'
-  },
-  tabButtonActive: {
-    borderColor: THEME.colors.primary
+    justifyContent: 'center',
+    zIndex: 1
   },
   tabText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: THEME.colors.textMuted
+    fontSize: 13,
+    fontWeight: '700',
+    color: THEME.colors.textSecondary
   },
   tabTextActive: {
-    color: THEME.colors.primary,
-    fontWeight: 'bold'
+    color: THEME.colors.onPrimary,
+    fontWeight: '800'
+  },
+  pagerWrap: {
+    flex: 1
+  },
+  pager: {
+    flex: 1
   },
   optionsList: {
     flex: 1,

@@ -35,6 +35,7 @@ export interface RecentMatchStat {
   preMatchWinShare?: number;
   redCards?: number;
   opponentRedCards?: number;
+  isPriorSeason?: boolean;
 }
 
 export interface TeamAggregateStats {
@@ -84,6 +85,15 @@ export interface HeadToHeadSummary {
   lastDate: string;
 }
 
+export interface SampleWindowMeta {
+  homeMatches: number;
+  awayMatches: number;
+  homeEffectiveWeight: number;
+  awayEffectiveWeight: number;
+  homeVolatility: number;
+  awayVolatility: number;
+}
+
 export interface MatchAnalyticsResponse {
   gameId: string;
   homeTeam: string;
@@ -105,6 +115,7 @@ export interface MatchAnalyticsResponse {
   leagueAvgGoals?: number;
   isNeutralSite?: boolean;
   h2hSummary?: HeadToHeadSummary | null;
+  sampleWindow?: SampleWindowMeta;
 }
 
 export interface PredictionSelection {
