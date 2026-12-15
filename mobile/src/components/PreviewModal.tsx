@@ -26,6 +26,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
 import { cloudSettingsStore } from '../services/cloudSettingsStore';
+import {
+  runInBackgroundService,
+  sendCompletionNotification
+} from '../services/backgroundTaskService';
 import { sessionStore } from '../services/sessionStore';
 import { saveMediaToDevice } from '../services/mediaDownload';
 import { computeVideoPipelineStages } from '../utils/videoPipelineUtils';
@@ -255,14 +259,28 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             const driveEnv = cloudSettingsStore.getDriveEnv();
             setProgressMessage('Uploading video to your Google Drive...');
             try {
-              await mobileApi.uploadJobToGoogleDrive({
-                refreshToken,
-                jobId,
-                groupId: groupId || jobId,
-                filename: primaryFilename,
-                env: driveEnv
-              });
+              await runInBackgroundService(
+                {
+                  taskName: 'GoalCastDriveUpload',
+                  taskTitle: 'Saving Video to Google Drive',
+                  taskDesc: `Uploading ${primaryFilename} to Google Drive...`,
+                  indeterminate: true
+                },
+                async () => {
+                  await mobileApi.uploadJobToGoogleDrive({
+                    refreshToken,
+                    jobId,
+                    groupId: groupId || jobId,
+                    filename: primaryFilename,
+                    env: driveEnv
+                  });
+                }
+              );
               const streamUrl = mobileApi.getGoogleDriveStreamUrl(refreshToken, primaryFilename, driveEnv);
+              await sendCompletionNotification(
+                'Video Saved to Google Drive',
+                'Your GoalCast video is ready in Google Drive.'
+              );
               if (isMounted) {
                 setLocalVideoUri(streamUrl);
                 setIsRendering(false);
@@ -277,18 +295,33 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           } else {
             setProgressMessage('Downloading video to device storage...');
 
-            // Save video directly to user's device storage under groupId and jobId
+            // Download in background service so switching apps doesn't interrupt the download
             const downloadUrl = mobileApi.getVideoDownloadUrl(jobId);
-            const localUri = await deviceStorage.saveVideoToDevice(downloadUrl, primaryFilename);
-
-            if (groupId && jobId && groupId !== jobId) {
-              try {
-                const jobDestination = deviceStorage.getVideoUri(`goalcast_${jobId}.mp4`);
-                await FileSystem.copyAsync({ from: localUri, to: jobDestination });
-              } catch (copyErr) {
-                console.warn('[PreviewModal] Could not copy video to jobId destination:', copyErr);
+            const localUri = await runInBackgroundService(
+              {
+                taskName: 'GoalCastVideoDownload',
+                taskTitle: 'Downloading Video',
+                taskDesc: `Saving ${primaryFilename} to your device...`,
+                indeterminate: true
+              },
+              async () => {
+                const savedUri = await deviceStorage.saveVideoToDevice(downloadUrl, primaryFilename);
+                if (groupId && jobId && groupId !== jobId) {
+                  try {
+                    const jobDestination = deviceStorage.getVideoUri(`goalcast_${jobId}.mp4`);
+                    await FileSystem.copyAsync({ from: savedUri, to: jobDestination });
+                  } catch (copyErr) {
+                    console.warn('[PreviewModal] Could not copy video to jobId destination:', copyErr);
+                  }
+                }
+                return savedUri;
               }
-            }
+            );
+
+            await sendCompletionNotification(
+              'Video Download Complete',
+              'Your GoalCast video has finished downloading and is ready to review.'
+            );
 
             if (isMounted) {
               setLocalVideoUri(localUri);

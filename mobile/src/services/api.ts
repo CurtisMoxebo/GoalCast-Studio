@@ -871,6 +871,7 @@ export class MobileApiService {
     const result = await FileSystem.uploadAsync(url, localUri, {
       httpMethod: 'POST',
       uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      sessionType: FileSystem.FileSystemSessionType.BACKGROUND,
       headers: {
         'Content-Type': 'application/octet-stream',
         'x-gdrive-refresh-token': refreshToken

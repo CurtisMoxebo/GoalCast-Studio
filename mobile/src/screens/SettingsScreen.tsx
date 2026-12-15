@@ -8,7 +8,8 @@ import {
   ScrollView,
   StyleSheet,
   Alert,
-  ActivityIndicator
+  ActivityIndicator,
+  Modal
 } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { THEME } from '../constants/theme';
@@ -25,6 +26,7 @@ import {
   getDriveEnvForApi,
   getDriveFolderDisplay
 } from '../services/cloudSettingsStore';
+import { sendCompletionNotification } from '../services/backgroundTaskService';
 import {
   GlassCard,
   StudioButton,
@@ -45,7 +47,9 @@ export const SettingsScreen: React.FC = () => {
   const [isAuthenticatingDrive, setIsAuthenticatingDrive] = useState(false);
   const [localFileCount, setLocalFileCount] = useState<number>(0);
   const [isMigrating, setIsMigrating] = useState(false);
-  const [migrationProgress, setMigrationProgress] = useState<string>('');
+  const [migrationCurrent, setMigrationCurrent] = useState(0);
+  const [migrationTotal, setMigrationTotal] = useState(0);
+  const [migrationFilename, setMigrationFilename] = useState('');
   const [defaultThumbnailTime, setDefaultThumbnailTime] = useState(DEFAULT_THUMBNAIL_TIME_STR);
   const [defaultDescription, setDefaultDescription] = useState(DEFAULT_DESCRIPTION_TEMPLATE);
 
@@ -102,13 +106,22 @@ export const SettingsScreen: React.FC = () => {
 
     const env = getDriveEnvForApi(apiUrl);
     setIsMigrating(true);
+    setMigrationCurrent(0);
+    setMigrationTotal(files.length);
+    setMigrationFilename('');
     let migrated = 0;
     let failed = 0;
 
-    try {
+    const runMigrationLoop = async (
+      onNotify?: (current: number, total: number, filename: string) => Promise<void>
+    ) => {
       for (let i = 0; i < files.length; i++) {
         const filename = files[i];
-        setMigrationProgress(`Moving ${i + 1}/${files.length} to Google Drive: ${filename}...`);
+        setMigrationCurrent(i + 1);
+        setMigrationFilename(filename);
+        if (onNotify) {
+          await onNotify(i + 1, files.length, filename).catch(() => {});
+        }
         try {
           const uri = deviceStorage.getVideoUri(filename);
           await mobileApi.uploadLocalFileToGoogleDrive(refreshToken, uri, filename, env);
@@ -119,11 +132,59 @@ export const SettingsScreen: React.FC = () => {
           failed++;
         }
       }
+    };
+
+    try {
+      // Run inside an Android Foreground Service so uploads continue even if the user switches apps or locks the screen
+      let ranInBackgroundService = false;
+      try {
+        const bgMod = await import('react-native-background-actions');
+        const BackgroundService = bgMod?.default;
+        if (BackgroundService && typeof BackgroundService.start === 'function') {
+          ranInBackgroundService = true;
+          await BackgroundService.start(
+            async () => {
+              await runMigrationLoop(async (current, total, filename) => {
+                await BackgroundService.updateNotification({
+                  taskDesc: `Moving ${current}/${total}: ${filename}`,
+                  progressBar: { max: total, value: current, indeterminate: false }
+                });
+              });
+              await BackgroundService.stop().catch(() => {});
+            },
+            {
+              taskName: 'GoalCastDriveMigration',
+              taskTitle: 'Moving Files to Google Drive',
+              taskDesc: `Preparing ${files.length} file${files.length === 1 ? '' : 's'}...`,
+              taskIcon: { name: 'ic_launcher', type: 'mipmap' },
+              color: '#F3E700',
+              progressBar: { max: files.length, value: 0, indeterminate: false }
+            }
+          );
+        }
+      } catch (bgErr: any) {
+        console.warn('[Settings] Background service unavailable, running in foreground:', bgErr?.message || bgErr);
+        ranInBackgroundService = false;
+      }
+
+      if (!ranInBackgroundService) {
+        await runMigrationLoop();
+      }
     } finally {
       setIsMigrating(false);
-      setMigrationProgress('');
+      setMigrationCurrent(0);
+      setMigrationTotal(0);
+      setMigrationFilename('');
       const remaining = await deviceStorage.listSavedVideos();
       setLocalFileCount(remaining.length);
+      if (migrated > 0 || failed > 0) {
+        sendCompletionNotification(
+          'Google Drive Transfer Complete',
+          failed === 0
+            ? `Moved ${migrated} file${migrated === 1 ? '' : 's'} to Google Drive and cleared device storage.`
+            : `Moved ${migrated} file${migrated === 1 ? '' : 's'} to Google Drive (${failed} failed).`
+        ).catch(() => {});
+      }
     }
 
     return { migrated, failed };
@@ -155,7 +216,8 @@ export const SettingsScreen: React.FC = () => {
               scopes: ['https://www.googleapis.com/auth/drive.file']
             });
             await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-            // Sign out first so the native Google account-picker modal always appears
+            // Revoke/sign out first so Google always shows the account picker and requests the drive.file scope fresh
+            await GoogleSignin.revokeAccess().catch(() => {});
             await GoogleSignin.signOut().catch(() => {});
             const response: any = await GoogleSignin.signIn();
             if (response?.type === 'cancelled') {
@@ -559,12 +621,6 @@ export const SettingsScreen: React.FC = () => {
             </View>
           )}
 
-          {isMigrating && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <ActivityIndicator size="small" color={THEME.colors.primary} />
-              <Text style={styles.cardSub}>{migrationProgress || 'Moving files to Google Drive...'}</Text>
-            </View>
-          )}
         </GlassCard>
 
         <StudioButton
@@ -574,6 +630,57 @@ export const SettingsScreen: React.FC = () => {
           onPress={handleSave}
         />
       </ScrollView>
+
+      {/* Non-dismissible Migration Progress Modal */}
+      <Modal
+        visible={isMigrating}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {
+          // Intentionally non-dismissible while files are being moved to Google Drive
+        }}
+      >
+        <View style={styles.migrationBackdrop}>
+          <View style={styles.migrationCard}>
+            <ActivityIndicator size="large" color={THEME.colors.primary} />
+            <Text style={styles.migrationTitle}>Moving Files to Google Drive</Text>
+            <Text style={styles.migrationSub}>
+              Uploading to {getDriveFolderDisplay(apiUrl)} and clearing device storage...
+            </Text>
+
+            <View style={styles.migrationBarTrack}>
+              <View
+                style={[
+                  styles.migrationBarFill,
+                  {
+                    width: `${
+                      migrationTotal > 0
+                        ? Math.min(100, Math.round((migrationCurrent / migrationTotal) * 100))
+                        : 0
+                    }%`
+                  }
+                ]}
+              />
+            </View>
+
+            <Text style={styles.migrationCounter}>
+              {migrationCurrent} / {migrationTotal} files (
+              {migrationTotal > 0 ? Math.round((migrationCurrent / migrationTotal) * 100) : 0}%)
+            </Text>
+
+            {migrationFilename ? (
+              <Text style={styles.migrationFilename} numberOfLines={1} ellipsizeMode="middle">
+                {migrationFilename}
+              </Text>
+            ) : null}
+
+            <Text style={styles.migrationHint}>
+              Transfer continues in the background if you switch apps.
+            </Text>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -582,6 +689,67 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: 'transparent'
+  },
+  migrationBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(6, 10, 18, 0.86)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24
+  },
+  migrationCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: THEME.colors.surfaceContainer,
+    borderRadius: THEME.borderRadius.xl,
+    borderWidth: 1,
+    borderColor: THEME.colors.outlineVariant,
+    padding: 24,
+    alignItems: 'center',
+    gap: 12
+  },
+  migrationTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: THEME.colors.textPrimary,
+    textAlign: 'center'
+  },
+  migrationSub: {
+    fontSize: 13,
+    color: THEME.colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 18
+  },
+  migrationBarTrack: {
+    width: '100%',
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: THEME.colors.surfaceHighest,
+    overflow: 'hidden',
+    marginTop: 4
+  },
+  migrationBarFill: {
+    height: '100%',
+    backgroundColor: THEME.colors.primary,
+    borderRadius: 999
+  },
+  migrationCounter: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontFamily: MONO_FONT,
+    color: THEME.colors.primary
+  },
+  migrationFilename: {
+    fontSize: 11,
+    fontFamily: MONO_FONT,
+    color: THEME.colors.textMuted,
+    maxWidth: '100%'
+  },
+  migrationHint: {
+    fontSize: 12,
+    color: THEME.colors.textMuted,
+    textAlign: 'center',
+    marginTop: 4
   },
   content: {
     paddingHorizontal: 16,
