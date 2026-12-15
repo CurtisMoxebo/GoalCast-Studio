@@ -1,6 +1,5 @@
 import React, { useState, useRef } from 'react';
 import {
-  Modal,
   View,
   Text,
   TouchableOpacity,
@@ -18,7 +17,7 @@ import { THEME } from '../constants/theme';
 import { UpcomingGame, PredictionSelection, BettingOption, MatchAnalyticsResponse } from '../types';
 import { getConflictingCodes } from '../utils/predictionUtils';
 import { mobileApi } from '../services/api';
-import { StudioButton, StatusBadge } from './ui/FloodlightUI';
+import { StudioButton } from './ui/FloodlightUI';
 import { MatchStatsPanel } from './MatchStatsPanel';
 
 export { getConflictingCodes };
@@ -194,7 +193,7 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
     }
   }, [visible, currentSelections, game?.id]);
 
-  if (!game) return null;
+  if (!visible || !game) return null;
 
   const buildSelections = (codes: string[]): PredictionSelection[] => {
     return codes.map((code) => {
@@ -355,100 +354,95 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <View style={styles.container}>
-          {/* Top Drag Handle (Mockup 3) */}
-          <View style={styles.dragHandleWrap}>
-            <View style={styles.dragHandle} />
-          </View>
+    <KeyboardAvoidingView
+      style={styles.pageContainer}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      {/* Full-Page Header with Back Arrow & Stats Toggle */}
+      <View style={styles.header}>
+        <TouchableOpacity
+          onPress={() => {
+            if (showStatsView) {
+              animateViewTransition(false);
+            } else {
+              onClose();
+            }
+          }}
+          style={styles.backToMarketsBtn}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Ionicons name="arrow-back" size={18} color={THEME.colors.textPrimary} />
+        </TouchableOpacity>
+        <View style={{ flex: 1, paddingRight: 8 }}>
+          <Text style={styles.title} numberOfLines={1}>
+            {game.homeTeam.toUpperCase()} VS {game.awayTeam.toUpperCase()}
+          </Text>
+          <Text style={styles.subtitle}>
+            {showStatsView
+              ? 'Probabilities & Match Stats'
+              : 'Select up to 2 betting markets · Conflicts auto-resolve'}
+          </Text>
+        </View>
+        <TouchableOpacity
+          style={[styles.statsToggleBtn, showStatsView && styles.statsToggleBtnActive]}
+          onPress={handleToggleStatsView}
+          activeOpacity={0.8}
+        >
+          <Ionicons
+            name={showStatsView ? 'options-outline' : 'stats-chart'}
+            size={14}
+            color={showStatsView ? THEME.colors.onPrimary : THEME.colors.onTertiaryContainer}
+          />
+          <Text
+            style={[
+              styles.statsToggleBtnText,
+              showStatsView && styles.statsToggleBtnTextActive
+            ]}
+          >
+            {showStatsView ? 'Markets' : 'Stats'}
+          </Text>
+        </TouchableOpacity>
+      </View>
 
-          {/* Header with Stats Toggle Button */}
-          <View style={styles.header}>
-            {showStatsView && (
-              <TouchableOpacity
-                onPress={() => animateViewTransition(false)}
-                style={styles.backToMarketsBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Ionicons name="arrow-back" size={18} color={THEME.colors.textPrimary} />
-              </TouchableOpacity>
-            )}
-            <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={styles.title} numberOfLines={1}>
-                {game.homeTeam.toUpperCase()} VS {game.awayTeam.toUpperCase()}
-              </Text>
-              <Text style={styles.subtitle}>
-                {showStatsView
-                  ? 'Last 10 Games · Probabilities & Live Odds'
-                  : 'Select up to 2 betting markets · Conflicts auto-resolve'}
-              </Text>
-            </View>
-            <TouchableOpacity
-              style={[styles.statsToggleBtn, showStatsView && styles.statsToggleBtnActive]}
-              onPress={handleToggleStatsView}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={showStatsView ? 'options-outline' : 'stats-chart'}
-                size={14}
-                color={showStatsView ? THEME.colors.onPrimary : THEME.colors.onTertiaryContainer}
-              />
-              <Text
-                style={[
-                  styles.statsToggleBtnText,
-                  showStatsView && styles.statsToggleBtnTextActive
-                ]}
-              >
-                {showStatsView ? 'Markets' : 'Stats'}
-              </Text>
-            </TouchableOpacity>
-            <StatusBadge label={`${selectedCodes.length}/2`} tone="primary" mono style={{ marginRight: 6 }} />
-            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-              <Ionicons name="close" size={18} color={THEME.colors.textPrimary} />
-            </TouchableOpacity>
-          </View>
-
-          {showStatsView ? (
-            <Animated.View
-              style={{
-                opacity: viewAnim,
-                transform: [
-                  {
-                    translateX: viewAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [28, 0]
-                    })
-                  }
-                ]
-              }}
-            >
-              <MatchStatsPanel
-                analytics={analyticsData}
-                loading={isLoadingStats}
-                error={statsError}
-                selectedCodes={selectedCodes}
-                onRetry={() => loadMatchStats(game)}
-                onToggleMarket={toggleSelection}
-              />
-            </Animated.View>
-          ) : (
-            <Animated.View
-              style={{
-                opacity: viewAnim,
-                transform: [
-                  {
-                    translateX: viewAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [-20, 0]
-                    })
-                  }
-                ]
-              }}
-            >
+      {showStatsView ? (
+        <Animated.View
+          style={{
+            flex: 1,
+            opacity: viewAnim,
+            transform: [
+              {
+                translateX: viewAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [28, 0]
+                })
+              }
+            ]
+          }}
+        >
+          <MatchStatsPanel
+            analytics={analyticsData}
+            loading={isLoadingStats}
+            error={statsError}
+            selectedCodes={selectedCodes}
+            onRetry={() => loadMatchStats(game)}
+            onToggleMarket={toggleSelection}
+          />
+        </Animated.View>
+      ) : (
+        <Animated.View
+          style={{
+            flex: 1,
+            opacity: viewAnim,
+            transform: [
+              {
+                translateX: viewAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-20, 0]
+                })
+              }
+            ]
+          }}
+        >
 
           {/* Reason for Prediction (Spoken in Video) */}
           <View style={[styles.reasonCard, !hasSelections && styles.reasonCardDisabled]}>
@@ -785,69 +779,47 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
             </Animated.View>
           )}
 
-          {/* Bottom Sheet Footer (Mockup 3) */}
-          <View style={styles.sheetFooter}>
-            <StudioButton
-              label="Clear Picks"
-              variant="secondary"
-              compact
-              disabled={selectedCodes.length === 0}
-              onPress={() => updateSelectionsAndSave([])}
-              style={{ flex: 1 }}
-            />
-            <StudioButton
-              label={
-                selectedCodes.length > 0
-                  ? `Confirm ${selectedCodes.length} Pick${selectedCodes.length === 1 ? '' : 's'}`
-                  : 'Done'
-              }
-              variant="primary"
-              compact
-              onPress={onClose}
-              style={{ flex: 1.5 }}
-            />
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      {/* Bottom Action Footer */}
+      <View style={styles.sheetFooter}>
+        <StudioButton
+          label="Clear Picks"
+          variant="secondary"
+          compact
+          disabled={selectedCodes.length === 0}
+          onPress={() => updateSelectionsAndSave([])}
+          style={{ flex: 1 }}
+        />
+        <StudioButton
+          label={
+            selectedCodes.length > 0
+              ? `Confirm ${selectedCodes.length} Pick${selectedCodes.length === 1 ? '' : 's'}`
+              : 'Done'
+          }
+          variant="primary"
+          compact
+          onPress={onClose}
+          style={{ flex: 1.5 }}
+        />
+      </View>
+    </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: {
+  pageContainer: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    justifyContent: 'flex-end'
-  },
-  backdropTouch: {
-    ...StyleSheet.absoluteFill
-  },
-  container: {
-    backgroundColor: THEME.colors.surfaceLow,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '88%',
-    paddingTop: 10,
-    paddingBottom: 20,
-    borderTopWidth: 1,
-    borderColor: THEME.colors.hairline
-  },
-  dragHandleWrap: {
-    alignItems: 'center',
-    paddingBottom: 10
-  },
-  dragHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(226, 226, 227, 0.22)'
+    backgroundColor: THEME.colors.background
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 18,
-    marginBottom: 12
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.colors.hairlineSubtle,
+    marginBottom: 10
   },
   title: {
     fontSize: 17,
@@ -880,6 +852,8 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 16,
     paddingTop: 12,
+    paddingBottom: 18,
+    backgroundColor: THEME.colors.surfaceLow,
     borderTopWidth: 1,
     borderTopColor: THEME.colors.hairlineSubtle
   },
@@ -922,7 +896,7 @@ const styles = StyleSheet.create({
     fontWeight: 'bold'
   },
   optionsList: {
-    maxHeight: 380,
+    flex: 1,
     paddingHorizontal: 16
   },
   optionsListContent: {
@@ -1215,8 +1189,7 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.tertiaryBorder,
     borderRadius: THEME.borderRadius.full,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginRight: 6
+    paddingVertical: 6
   },
   statsToggleBtnActive: {
     backgroundColor: THEME.colors.primary,

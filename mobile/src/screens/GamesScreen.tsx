@@ -316,13 +316,17 @@ export const GamesScreen: React.FC<{
     onFocusFlowChange?.(homeMode !== 'HUB' || isWizardActive);
   }, [homeMode, isWizardActive, onFocusFlowChange]);
 
-  // Handle device back action: cancel selection mode -> exit wizard -> return to Home Hub
+  // Handle device back action: close picker page -> cancel selection mode -> exit wizard -> return to Home Hub
   useEffect(() => {
-    if (!isSelectionMode && !isWizardActive && homeMode === 'HUB') return;
+    if (!activeGameForPicker && !isSelectionMode && !isWizardActive && homeMode === 'HUB') return;
 
     const onBackPress = () => {
       if (isPreviewModalVisible) {
         return false;
+      }
+      if (activeGameForPicker) {
+        setActiveGameForPicker(null);
+        return true;
       }
       if (isSelectionMode) {
         setIsSelectionMode(false);
@@ -347,7 +351,7 @@ export const GamesScreen: React.FC<{
     return () => {
       backSubscription.remove();
     };
-  }, [isSelectionMode, isWizardActive, isPreviewModalVisible, homeMode]);
+  }, [activeGameForPicker, isSelectionMode, isWizardActive, isPreviewModalVisible, homeMode]);
 
   const loadGamesForDate = async (
     dateStr: string,
@@ -1041,6 +1045,23 @@ export const GamesScreen: React.FC<{
     );
   }
 
+  if (!isCorrectScoreMode && activeGameForPicker !== null) {
+    return (
+      <View style={styles.screen}>
+        <PredictionPickerModal
+          visible={true}
+          game={activeGameForPicker}
+          currentSelections={gameSelections[activeGameForPicker.id] || []}
+          currentReason={gameReasons[activeGameForPicker.id] || ''}
+          availableOptions={bettingOptions}
+          onClose={() => setActiveGameForPicker(null)}
+          onConfirm={handleConfirmModalSelections}
+          onReasonChange={handleModalReasonChange}
+        />
+      </View>
+    );
+  }
+
   return (
     <View style={styles.screen}>
       {/* Frosted Glass Task Flow Header */}
@@ -1068,8 +1089,8 @@ export const GamesScreen: React.FC<{
           setHomeMode('HUB');
         }}
         rightSlot={
-          <View style={styles.headerRightGroup}>
-            {isCorrectScoreMode && (
+          isCorrectScoreMode ? (
+            <View style={styles.headerRightGroup}>
               <StudioButton
                 label={isSelectionMode ? `AI (${selectedGameIdsForAi.length})` : 'AI Scores'}
                 variant="tertiary"
@@ -1086,20 +1107,8 @@ export const GamesScreen: React.FC<{
                   }
                 }}
               />
-            )}
-            <TouchableOpacity
-              style={styles.refreshCircleBtn}
-              onPress={handlePullToRefresh}
-              disabled={isRefreshing}
-              activeOpacity={0.75}
-            >
-              {isRefreshing ? (
-                <ActivityIndicator size="small" color={THEME.colors.primary} />
-              ) : (
-                <Ionicons name="refresh" size={18} color={THEME.colors.textPrimary} />
-              )}
-            </TouchableOpacity>
-          </View>
+            </View>
+          ) : undefined
         }
       />
 
@@ -1159,64 +1168,46 @@ export const GamesScreen: React.FC<{
           </View>
         )}
 
-        {/* Broadcast Cyan Best Value Auto-Pick Bar (Flow A) */}
-        {!isSimulationMode && !isCorrectScoreMode && !isLoadingGames && !fetchError && games.length > 0 && (
+        {/* Active Long-Press Selection Bar (only shown while user is actively multi-selecting games) */}
+        {!isSimulationMode && !isCorrectScoreMode && isSelectionMode && !isLoadingGames && !fetchError && games.length > 0 && (
           <GlassCard variant="tertiary" style={styles.aiBannerCard}>
             <View style={styles.aiBannerLeft}>
               <Ionicons name="stats-chart" size={18} color={THEME.colors.tertiary} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.aiBannerTitle}>
-                  {isSelectionMode
-                    ? `${selectedGameIdsForAi.length} Match${selectedGameIdsForAi.length === 1 ? '' : 'es'} Selected`
-                    : 'Best Value Auto-Pick'}
+                  {`${selectedGameIdsForAi.length} Match${selectedGameIdsForAi.length === 1 ? '' : 'es'} Selected`}
                 </Text>
                 <Text style={styles.aiBannerSub} numberOfLines={1}>
-                  {isSelectionMode
-                    ? 'Tap fixtures below, then compute best betting value'
-                    : 'Last 10 games model + live odds · Auto-assign top EV pick'}
+                  Tap fixtures below, then compute best betting value
                 </Text>
               </View>
             </View>
             <View style={styles.aiBannerActions}>
-              {isSelectionMode ? (
-                <>
-                  <TouchableOpacity
-                    style={styles.aiCancelBtn}
-                    onPress={() => {
-                      setIsSelectionMode(false);
-                      setSelectedGameIdsForAi([]);
-                    }}
-                  >
-                    <Ionicons name="close" size={16} color={THEME.colors.onTertiaryContainer} />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.aiGeneratePill,
-                      (isGeneratingAi || selectedGameIdsForAi.length === 0) && { opacity: 0.45 }
-                    ]}
-                    onPress={handleRunAiPrediction}
-                    disabled={isGeneratingAi || selectedGameIdsForAi.length === 0}
-                  >
-                    {isGeneratingAi ? (
-                      <ActivityIndicator size="small" color={THEME.colors.onTertiary} />
-                    ) : (
-                      <Text style={styles.aiGeneratePillText}>
-                        Best Value ({selectedGameIdsForAi.length})
-                      </Text>
-                    )}
-                  </TouchableOpacity>
-                </>
-              ) : (
-                <TouchableOpacity
-                  style={styles.aiGeneratePill}
-                  onPress={() => {
-                    triggerHaptic();
-                    setIsSelectionMode(true);
-                  }}
-                >
-                  <Text style={styles.aiGeneratePillText}>Select</Text>
-                </TouchableOpacity>
-              )}
+              <TouchableOpacity
+                style={styles.aiCancelBtn}
+                onPress={() => {
+                  setIsSelectionMode(false);
+                  setSelectedGameIdsForAi([]);
+                }}
+              >
+                <Ionicons name="close" size={16} color={THEME.colors.onTertiaryContainer} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.aiGeneratePill,
+                  (isGeneratingAi || selectedGameIdsForAi.length === 0) && { opacity: 0.45 }
+                ]}
+                onPress={handleRunAiPrediction}
+                disabled={isGeneratingAi || selectedGameIdsForAi.length === 0}
+              >
+                {isGeneratingAi ? (
+                  <ActivityIndicator size="small" color={THEME.colors.onTertiary} />
+                ) : (
+                  <Text style={styles.aiGeneratePillText}>
+                    Best Value ({selectedGameIdsForAi.length})
+                  </Text>
+                )}
+              </TouchableOpacity>
             </View>
           </GlassCard>
         )}
@@ -1389,8 +1380,8 @@ export const GamesScreen: React.FC<{
         </View>
       )}
 
-      {/* Picker Modal: Exact Score Stepper OR Normal Betting Markets */}
-      {isCorrectScoreMode ? (
+      {/* Picker Modal: Exact Score Stepper (Normal Betting Markets now opens as a full page above) */}
+      {isCorrectScoreMode && (
         <CorrectScorePickerModal
           visible={activeGameForPicker !== null}
           game={activeGameForPicker}
@@ -1399,17 +1390,6 @@ export const GamesScreen: React.FC<{
           onClose={() => setActiveGameForPicker(null)}
           onSave={handleSaveCorrectScore}
           onClear={handleClearCorrectScore}
-        />
-      ) : (
-        <PredictionPickerModal
-          visible={activeGameForPicker !== null}
-          game={activeGameForPicker}
-          currentSelections={activeGameForPicker ? gameSelections[activeGameForPicker.id] || [] : []}
-          currentReason={activeGameForPicker ? gameReasons[activeGameForPicker.id] || '' : ''}
-          availableOptions={bettingOptions}
-          onClose={() => setActiveGameForPicker(null)}
-          onConfirm={handleConfirmModalSelections}
-          onReasonChange={handleModalReasonChange}
         />
       )}
 
@@ -1449,7 +1429,7 @@ export const GamesScreen: React.FC<{
                       hour: '2-digit',
                       minute: '2-digit',
                       hour12: false
-                    }) + ' LOCAL'
+                    })
                   : 'LIVE ENGINE'}
               </Text>
             </View>

@@ -30,6 +30,11 @@ export interface RecentMatchStat {
   shotsOnTarget?: number;
   corners?: number;
   closingMoneylineDecimal?: number;
+  estXgFor?: number;
+  estXgAgainst?: number;
+  preMatchWinShare?: number;
+  redCards?: number;
+  opponentRedCards?: number;
 }
 
 export interface TeamAggregateStats {
@@ -48,6 +53,11 @@ export interface TeamAggregateStats {
   cleanSheets: number;
   bttsRate: number;
   over25Rate: number;
+  avgXgFor?: number | null;
+  avgXgAgainst?: number | null;
+  seasonRank?: number | null;
+  seasonPoints?: number | null;
+  seasonGamesPlayed?: number | null;
 }
 
 export interface MarketProbabilityItem {
@@ -60,7 +70,18 @@ export interface MarketProbabilityItem {
   oddsSource: 'live' | 'calibrated' | 'none';
   impliedProbability: number | null;
   expectedValue: number | null; // (probability * decimalOdds) - 1
-  valueScore: number; // probability * decimalOdds (or probability if no odds)
+  valueScore: number; // Risk-adjusted Single-Bet Sharpe (> 0 for +EV, <= 0 for -EV)
+  fairOdds?: number | null;
+  kellyPct?: number | null; // Quarter-Kelly bankroll fraction (0..0.25)
+}
+
+export interface HeadToHeadSummary {
+  matches: number;
+  homeWins: number;
+  draws: number;
+  awayWins: number;
+  avgTotalGoals: number;
+  lastDate: string;
 }
 
 export interface MatchAnalyticsResponse {
@@ -81,6 +102,9 @@ export interface MatchAnalyticsResponse {
   awayRecentGames: RecentMatchStat[];
   homeStats: TeamAggregateStats;
   awayStats: TeamAggregateStats;
+  leagueAvgGoals?: number;
+  isNeutralSite?: boolean;
+  h2hSummary?: HeadToHeadSummary | null;
 }
 
 export interface PredictionSelection {

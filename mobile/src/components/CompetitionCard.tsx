@@ -72,16 +72,11 @@ export const CompetitionCard: React.FC<CompetitionCardProps> = ({
 }) => {
   return (
     <View style={styles.sectionBlock}>
-      {/* Competition Section Eyebrow (Mockups 2 & 4) */}
+      {/* Competition Section Eyebrow */}
       <View style={styles.sectionHeader}>
         <Text style={styles.compTitle} numberOfLines={1}>
           {section.title}
         </Text>
-        {dateBadgeLabel ? (
-          <Text style={styles.compDateLabel}>{dateBadgeLabel.toUpperCase()}</Text>
-        ) : (
-          <Text style={styles.compDateLabel}>{section.data.length} MATCHES</Text>
-        )}
       </View>
 
       {/* Individual Floodlight Glass Match Cards */}
@@ -144,7 +139,7 @@ export const CompetitionCard: React.FC<CompetitionCardProps> = ({
                   </View>
 
                   <View style={styles.cardHeaderRight}>
-                    <Text style={styles.timeMono}>{matchTime} LOCAL</Text>
+                    <Text style={styles.timeMono}>{matchTime}</Text>
                     {selectionModeEnabled && (
                       <View style={[styles.aiCheckbox, isSelectedForAi && styles.aiCheckboxActive]}>
                         {isSelectedForAi && (
@@ -264,7 +259,7 @@ export const CompetitionCard: React.FC<CompetitionCardProps> = ({
                       <Text style={styles.orderPillText}>#{orderIdx + 1}</Text>
                     </View>
                   )}
-                  <Text style={styles.timeMono}>{matchTime} LOCAL</Text>
+                  <Text style={styles.timeMono}>{matchTime}</Text>
                 </View>
 
                 {selectionModeEnabled ? (
@@ -284,9 +279,7 @@ export const CompetitionCard: React.FC<CompetitionCardProps> = ({
                   >
                     {selections.length}/2 Picks
                   </Text>
-                ) : (
-                  <Text style={styles.addMarketLink}>+ Select Markets</Text>
-                )}
+                ) : null}
               </View>
 
               {/* 3-Column Horizontal Team Matchup Row */}
