@@ -68,117 +68,165 @@ export const SUPPORTED_LEAGUES: LeagueConfig[] = [
   { code: 'fifa.friendly', name: 'International Friendly', priority: 5 }
 ];
 
+const ESPN_HOSTS = ['https://site.web.api.espn.com', 'https://site.api.espn.com'];
+
+async function fetchEspnJson(pathAndQuery: string, timeoutMs = 6500): Promise<any | null> {
+  for (const host of ESPN_HOSTS) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${host}${pathAndQuery}`, { signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (!res.ok) continue;
+      const text = await res.text();
+      if (!text.trim().startsWith('{')) continue;
+      return JSON.parse(text);
+    } catch {
+      clearTimeout(timeoutId);
+    }
+  }
+  return null;
+}
+
+function formatHexColor(raw?: string, alt?: string): string | undefined {
+  const pick = (val?: string) => {
+    if (!val || typeof val !== 'string') return undefined;
+    const cleaned = val.replace(/^#/, '').trim();
+    if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return undefined;
+    return `#${cleaned.toLowerCase()}`;
+  };
+  const primary = pick(raw);
+  const secondary = pick(alt);
+  if (primary && primary !== '#000000' && primary !== '#010101') return primary;
+  return secondary || primary;
+}
+
 export class RealFixturesService {
   /**
    * Fetches all real official scheduled football fixtures across major global competitions
    * for the specified date string (YYYY-MM-DD).
+   * Uses ESPN's single-request unified scoreboard header first (fast & avoids burst rate-limits),
+   * with automatic multi-host failover and polite batched per-league fallback.
    */
   public static async fetchRealFixtures(targetDate: string): Promise<UpcomingGame[]> {
     const formattedDate = targetDate.replace(/-/g, '');
     console.log(`[RealFixturesService] 🌐 Fetching real official fixtures for date ${targetDate} (ESPN query: ${formattedDate})...`);
 
-    const leaguePriorityMap = new Map<string, number>();
-    SUPPORTED_LEAGUES.forEach((l) => leaguePriorityMap.set(l.code, l.priority));
+    const supportedByCode = new Map<string, LeagueConfig>();
+    SUPPORTED_LEAGUES.forEach((l) => supportedByCode.set(l.code, l));
 
-    const fetchPromises = SUPPORTED_LEAGUES.map(async (league) => {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 6000);
-
-        const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${league.code}/scoreboard?dates=${formattedDate}`;
-        const res = await fetch(url, { signal: controller.signal });
-        clearTimeout(timeoutId);
-
-        if (!res.ok) {
-          return [];
-        }
-
-        const data: any = await res.json();
-        const compName = data.leagues?.[0]?.name || league.name;
-        const compLogo = data.leagues?.[0]?.logos?.[0]?.href || '';
-
-        const events = data.events || [];
-        const matches: (UpcomingGame & { priority: number })[] = [];
-
-        for (const ev of events) {
-          const comps = ev.competitions?.[0]?.competitors || [];
-          const homeComp = comps.find((c: any) => c.homeAway === 'home') || comps[0];
-          const awayComp = comps.find((c: any) => c.homeAway === 'away') || comps[1];
-
-          if (!homeComp || !awayComp) continue;
-
-          const homeTeam = homeComp.team?.displayName || homeComp.team?.name || 'Home Team';
-          const awayTeam = awayComp.team?.displayName || awayComp.team?.name || 'Away Team';
-
-          const homeTeamLogo =
-            homeComp.team?.logo ||
-            homeComp.team?.logos?.[0]?.href ||
-            `https://images.fotmob.com/image_resources/logo/teamlogo/${homeComp.id || 'team'}.png`;
-
-          const awayTeamLogo =
-            awayComp.team?.logo ||
-            awayComp.team?.logos?.[0]?.href ||
-            `https://images.fotmob.com/image_resources/logo/teamlogo/${awayComp.id || 'team'}.png`;
-
-          const formatHexColor = (raw?: string, alt?: string): string | undefined => {
-            const pick = (val?: string) => {
-              if (!val || typeof val !== 'string') return undefined;
-              const cleaned = val.replace(/^#/, '').trim();
-              if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return undefined;
-              return `#${cleaned.toLowerCase()}`;
-            };
-            const primary = pick(raw);
-            const secondary = pick(alt);
-            // Avoid near-black primary colors if a brighter alternate exists
-            if (primary && primary !== '#000000' && primary !== '#010101') return primary;
-            return secondary || primary;
-          };
-
-          const homeTeamColor = formatHexColor(
-            homeComp.team?.color,
-            homeComp.team?.alternateColor
-          );
-          const awayTeamColor = formatHexColor(
-            awayComp.team?.color,
-            awayComp.team?.alternateColor
-          );
-
-          matches.push({
-            id: `espn_${ev.id || `${targetDate}_${homeTeam}_${awayTeam}`.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`,
-            homeTeam,
-            homeTeamLogo,
-            homeTeamColor,
-            awayTeam,
-            awayTeamLogo,
-            awayTeamColor,
-            competition: compName,
-            competitionLogo: compLogo,
-            kickoffTime: ev.date || `${targetDate}T15:00:00Z`,
-            espnEventId: ev.id ? String(ev.id) : undefined,
-            espnLeagueCode: league.code,
-            homeTeamId: homeComp.team?.id ? String(homeComp.team.id) : homeComp.id ? String(homeComp.id) : undefined,
-            awayTeamId: awayComp.team?.id ? String(awayComp.team.id) : awayComp.id ? String(awayComp.id) : undefined,
-            priority: league.priority
-          });
-        }
-
-        return matches;
-      } catch (err: any) {
-        // Individual league network/parse failure should not abort the whole request
-        return [];
-      }
-    });
-
-    const settledResults = await Promise.allSettled(fetchPromises);
     const seenMatchIds = new Set<string>();
     const allMatches: (UpcomingGame & { priority: number })[] = [];
 
-    for (const result of settledResults) {
-      if (result.status === 'fulfilled') {
-        for (const match of result.value) {
-          if (!seenMatchIds.has(match.id)) {
-            seenMatchIds.add(match.id);
-            allMatches.push(match);
+    // Primary path: 1 single unified ESPN request covering all soccer leagues for targetDate
+    const headerData = await fetchEspnJson(`/apis/v2/scoreboard/header?sport=soccer&dates=${formattedDate}`, 7500);
+    const headerLeagues: any[] = headerData?.sports?.[0]?.leagues || [];
+
+    for (const lg of headerLeagues) {
+      const slug = String(lg?.slug || '');
+      const cfg = supportedByCode.get(slug);
+      if (!cfg) continue;
+
+      const compName = lg.name || cfg.name;
+      const compLogo = lg.id ? `https://a.espncdn.com/i/leaguelogos/soccer/500/${lg.id}.png` : '';
+      const events: any[] = Array.isArray(lg.events) ? lg.events : [];
+
+      for (const ev of events) {
+        const comps: any[] = Array.isArray(ev?.competitors) ? ev.competitors : [];
+        const homeComp = comps.find((c: any) => c.homeAway === 'home') || comps[0];
+        const awayComp = comps.find((c: any) => c.homeAway === 'away') || comps[1];
+        if (!homeComp || !awayComp) continue;
+
+        const homeTeam = homeComp.displayName || homeComp.name || 'Home Team';
+        const awayTeam = awayComp.displayName || awayComp.name || 'Away Team';
+        const matchId = `espn_${ev.id || `${targetDate}_${homeTeam}_${awayTeam}`.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`;
+        if (seenMatchIds.has(matchId)) continue;
+        seenMatchIds.add(matchId);
+
+        allMatches.push({
+          id: matchId,
+          homeTeam,
+          homeTeamLogo:
+            homeComp.logo ||
+            `https://images.fotmob.com/image_resources/logo/teamlogo/${homeComp.id || 'team'}.png`,
+          homeTeamColor: formatHexColor(homeComp.color, homeComp.alternateColor),
+          awayTeam,
+          awayTeamLogo:
+            awayComp.logo ||
+            `https://images.fotmob.com/image_resources/logo/teamlogo/${awayComp.id || 'team'}.png`,
+          awayTeamColor: formatHexColor(awayComp.color, awayComp.alternateColor),
+          competition: compName,
+          competitionLogo: compLogo,
+          kickoffTime: ev.date || `${targetDate}T15:00:00Z`,
+          espnEventId: ev.id ? String(ev.id) : undefined,
+          espnLeagueCode: slug,
+          homeTeamId: homeComp.id ? String(homeComp.id) : undefined,
+          awayTeamId: awayComp.id ? String(awayComp.id) : undefined,
+          priority: cfg.priority
+        });
+      }
+    }
+
+    // Fallback path: if unified header returned empty (e.g. outage), query top leagues in polite batches of 6
+    if (allMatches.length === 0 && !headerData) {
+      const CHUNK = 6;
+      for (let i = 0; i < SUPPORTED_LEAGUES.length; i += CHUNK) {
+        const batch = SUPPORTED_LEAGUES.slice(i, i + CHUNK);
+        const batchResults = await Promise.all(
+          batch.map(async (league) => {
+            const data = await fetchEspnJson(
+              `/apis/site/v2/sports/soccer/${league.code}/scoreboard?dates=${formattedDate}`,
+              6000
+            );
+            if (!data) return [];
+
+            const compName = data.leagues?.[0]?.name || league.name;
+            const compLogo = data.leagues?.[0]?.logos?.[0]?.href || '';
+            const events: any[] = data.events || [];
+            const matches: (UpcomingGame & { priority: number })[] = [];
+
+            for (const ev of events) {
+              const comps = ev.competitions?.[0]?.competitors || [];
+              const homeComp = comps.find((c: any) => c.homeAway === 'home') || comps[0];
+              const awayComp = comps.find((c: any) => c.homeAway === 'away') || comps[1];
+              if (!homeComp || !awayComp) continue;
+
+              const homeTeam = homeComp.team?.displayName || homeComp.team?.name || 'Home Team';
+              const awayTeam = awayComp.team?.displayName || awayComp.team?.name || 'Away Team';
+              matches.push({
+                id: `espn_${ev.id || `${targetDate}_${homeTeam}_${awayTeam}`.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`,
+                homeTeam,
+                homeTeamLogo:
+                  homeComp.team?.logo ||
+                  homeComp.team?.logos?.[0]?.href ||
+                  `https://images.fotmob.com/image_resources/logo/teamlogo/${homeComp.id || 'team'}.png`,
+                homeTeamColor: formatHexColor(homeComp.team?.color, homeComp.team?.alternateColor),
+                awayTeam,
+                awayTeamLogo:
+                  awayComp.team?.logo ||
+                  awayComp.team?.logos?.[0]?.href ||
+                  `https://images.fotmob.com/image_resources/logo/teamlogo/${awayComp.id || 'team'}.png`,
+                awayTeamColor: formatHexColor(awayComp.team?.color, awayComp.team?.alternateColor),
+                competition: compName,
+                competitionLogo: compLogo,
+                kickoffTime: ev.date || `${targetDate}T15:00:00Z`,
+                espnEventId: ev.id ? String(ev.id) : undefined,
+                espnLeagueCode: league.code,
+                homeTeamId: homeComp.team?.id ? String(homeComp.team.id) : homeComp.id ? String(homeComp.id) : undefined,
+                awayTeamId: awayComp.team?.id ? String(awayComp.team.id) : awayComp.id ? String(awayComp.id) : undefined,
+                priority: league.priority
+              });
+            }
+            return matches;
+          })
+        );
+
+        for (const list of batchResults) {
+          for (const match of list) {
+            if (!seenMatchIds.has(match.id)) {
+              seenMatchIds.add(match.id);
+              allMatches.push(match);
+            }
           }
         }
       }
@@ -192,7 +240,6 @@ export class RealFixturesService {
       return new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime();
     });
 
-    // Strip internal priority before returning
     const finalGames: UpcomingGame[] = allMatches.map(({ priority: _, ...game }) => game);
 
     console.log(`[RealFixturesService] ✅ Discovered ${finalGames.length} real official matches for ${targetDate}`);
@@ -204,39 +251,39 @@ export class RealFixturesService {
    */
   public static async fetchOfficialMatchScores(targetDate: string): Promise<OfficialMatchScore[]> {
     const formattedDate = targetDate.replace(/-/g, '').slice(0, 8);
-    const fetchPromises = SUPPORTED_LEAGUES.map(async (league) => {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const supportedByCode = new Map<string, LeagueConfig>();
+    SUPPORTED_LEAGUES.forEach((l) => supportedByCode.set(l.code, l));
 
-        const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${league.code}/scoreboard?dates=${formattedDate}`;
-        const res = await fetch(url, { signal: controller.signal });
-        clearTimeout(timeoutId);
+    const allScores: OfficialMatchScore[] = [];
+    const headerData = await fetchEspnJson(`/apis/v2/scoreboard/header?sport=soccer&dates=${formattedDate}`, 7500);
+    const headerLeagues: any[] = headerData?.sports?.[0]?.leagues || [];
 
-        if (!res.ok) return [];
+    if (headerLeagues.length > 0) {
+      for (const lg of headerLeagues) {
+        const slug = String(lg?.slug || '');
+        const cfg = supportedByCode.get(slug);
+        if (!cfg) continue;
 
-        const data: any = await res.json();
-        const compName = data.leagues?.[0]?.name || league.name;
-        const events = data.events || [];
-        const results: OfficialMatchScore[] = [];
-
-        for (const ev of events) {
-          const comps = ev.competitions?.[0]?.competitors || [];
+        const compName = lg.name || cfg.name;
+        for (const ev of lg.events || []) {
+          const comps: any[] = Array.isArray(ev?.competitors) ? ev.competitors : [];
           const homeComp = comps.find((c: any) => c.homeAway === 'home') || comps[0];
           const awayComp = comps.find((c: any) => c.homeAway === 'away') || comps[1];
           if (!homeComp || !awayComp) continue;
 
-          const homeTeam = homeComp.team?.displayName || homeComp.team?.name || '';
-          const awayTeam = awayComp.team?.displayName || awayComp.team?.name || '';
-          const homeScore = parseInt(homeComp.score || '0', 10);
-          const awayScore = parseInt(awayComp.score || '0', 10);
-
-          const statusType = ev.status?.type;
-          const isCompleted = statusType?.completed === true || statusType?.name === 'STATUS_FULL_TIME';
+          const homeTeam = homeComp.displayName || homeComp.name || '';
+          const awayTeam = awayComp.displayName || awayComp.name || '';
+          const homeScore = parseInt(String(homeComp.score || '0'), 10);
+          const awayScore = parseInt(String(awayComp.score || '0'), 10);
+          const statusType = ev.fullStatus?.type || ev.status?.type;
+          const isCompleted =
+            statusType?.completed === true ||
+            statusType?.name === 'STATUS_FULL_TIME' ||
+            ev.status === 'post';
           const statusText = statusType?.description || statusType?.shortDetail || 'FT';
 
           if (homeTeam && awayTeam) {
-            results.push({
+            allScores.push({
               id: ev.id || `${homeTeam}_${awayTeam}`,
               homeTeam,
               awayTeam,
@@ -248,18 +295,52 @@ export class RealFixturesService {
             });
           }
         }
-        return results;
-      } catch {
-        return [];
       }
-    });
+      return allScores;
+    }
 
-    const settled = await Promise.allSettled(fetchPromises);
-    const allScores: OfficialMatchScore[] = [];
-    for (const s of settled) {
-      if (s.status === 'fulfilled') {
-        allScores.push(...s.value);
-      }
+    // Fallback batched per-league fetch if unified header failed
+    const CHUNK = 6;
+    for (let i = 0; i < SUPPORTED_LEAGUES.length; i += CHUNK) {
+      const batch = SUPPORTED_LEAGUES.slice(i, i + CHUNK);
+      const batchResults = await Promise.all(
+        batch.map(async (league) => {
+          const data = await fetchEspnJson(
+            `/apis/site/v2/sports/soccer/${league.code}/scoreboard?dates=${formattedDate}`,
+            6000
+          );
+          if (!data) return [];
+          const compName = data.leagues?.[0]?.name || league.name;
+          const results: OfficialMatchScore[] = [];
+          for (const ev of data.events || []) {
+            const comps = ev.competitions?.[0]?.competitors || [];
+            const homeComp = comps.find((c: any) => c.homeAway === 'home') || comps[0];
+            const awayComp = comps.find((c: any) => c.homeAway === 'away') || comps[1];
+            if (!homeComp || !awayComp) continue;
+            const homeTeam = homeComp.team?.displayName || homeComp.team?.name || '';
+            const awayTeam = awayComp.team?.displayName || awayComp.team?.name || '';
+            const homeScore = parseInt(homeComp.score || '0', 10);
+            const awayScore = parseInt(awayComp.score || '0', 10);
+            const statusType = ev.status?.type;
+            const isCompleted = statusType?.completed === true || statusType?.name === 'STATUS_FULL_TIME';
+            const statusText = statusType?.description || statusType?.shortDetail || 'FT';
+            if (homeTeam && awayTeam) {
+              results.push({
+                id: ev.id || `${homeTeam}_${awayTeam}`,
+                homeTeam,
+                awayTeam,
+                homeScore: isNaN(homeScore) ? 0 : homeScore,
+                awayScore: isNaN(awayScore) ? 0 : awayScore,
+                completed: isCompleted,
+                statusText,
+                competition: compName
+              });
+            }
+          }
+          return results;
+        })
+      );
+      for (const list of batchResults) allScores.push(...list);
     }
     return allScores;
   }

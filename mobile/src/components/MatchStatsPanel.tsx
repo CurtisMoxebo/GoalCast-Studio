@@ -343,33 +343,37 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({
                     : (item.probability * displayOdd - 1) * 100;
                 const isPositiveEv = evPct > 0;
 
+                const isBestValue = analytics.bestValuePick
+                  ? item.code === analytics.bestValuePick.code
+                  : idx === 0;
+
                 return (
                   <TouchableOpacity
                     key={item.code}
                     style={[
                       styles.marketRow,
                       isSelected && styles.marketRowSelected,
-                      idx === 0 && sortMode === 'VALUE' && styles.marketRowTopValue
+                      isBestValue && sortMode === 'VALUE' && styles.marketRowTopValue
                     ]}
                     onPress={() => onToggleMarket?.(item.code)}
                     activeOpacity={0.8}
                   >
-                    <View style={{ flex: 1, paddingRight: 8 }}>
-                      <View style={styles.marketTitleLine}>
-                        {idx === 0 && sortMode === 'VALUE' && (
-                          <View style={styles.topBadge}>
-                            <Text style={styles.topBadgeText}>BEST VALUE</Text>
-                          </View>
-                        )}
-                        {isSelected && (
-                          <Ionicons name="checkmark-circle" size={14} color={THEME.colors.primary} />
-                        )}
-                        <Text style={styles.marketLabel} numberOfLines={1}>
-                          {item.label}
-                        </Text>
-                      </View>
+                    <View style={styles.marketTitleLine}>
+                      {isBestValue && sortMode === 'VALUE' && (
+                        <View style={styles.topBadge}>
+                          <Text style={styles.topBadgeText}>BEST VALUE</Text>
+                        </View>
+                      )}
+                      {isSelected && (
+                        <Ionicons name="checkmark-circle" size={14} color={THEME.colors.primary} />
+                      )}
+                      <Text style={styles.marketLabel} numberOfLines={1}>
+                        {item.label}
+                      </Text>
+                    </View>
 
-                      {/* Probability Progress Bar */}
+                    {/* Probability Progress Bar + Percentage on Right */}
+                    <View style={styles.probBarRow}>
                       <View style={styles.probBarTrack}>
                         <View
                           style={[
@@ -383,27 +387,25 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({
                           ]}
                         />
                       </View>
+                      <Text style={styles.probValueMono}>{pct}%</Text>
                     </View>
 
-                    {/* Right Side: Probability % + Odd beside it + EV */}
+                    {/* Metrics Row Under Bar: Odd Badge on left, EV/Kelly on right */}
                     <View style={styles.marketRightMetrics}>
-                      <View style={styles.probAndOddRow}>
-                        <Text style={styles.probValueMono}>{pct}%</Text>
-                        <View
+                      <View
+                        style={[
+                          styles.oddBadge,
+                          !isCalibrated && styles.oddBadgeLive
+                        ]}
+                      >
+                        <Text
                           style={[
-                            styles.oddBadge,
-                            !isCalibrated && styles.oddBadgeLive
+                            styles.oddBadgeText,
+                            !isCalibrated && styles.oddBadgeTextLive
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.oddBadgeText,
-                              !isCalibrated && styles.oddBadgeTextLive
-                            ]}
-                          >
-                            {isCalibrated ? `~${displayOdd.toFixed(2)}` : displayOdd.toFixed(2)}
-                          </Text>
-                        </View>
+                          {isCalibrated ? `~${displayOdd.toFixed(2)}` : displayOdd.toFixed(2)}
+                        </Text>
                       </View>
                       <Text
                         style={[
@@ -708,6 +710,15 @@ export const MatchStatsPanel: React.FC<MatchStatsPanelProps> = ({
                 suffix="%"
                 decimals={0}
               />
+              {(analytics.restDays?.home != null || analytics.restDays?.away != null) && (
+                <ComparisonBarRow
+                  label="Rest Days"
+                  homeVal={analytics.restDays?.home ?? null}
+                  awayVal={analytics.restDays?.away ?? null}
+                  suffix="d"
+                  decimals={0}
+                />
+              )}
             </GlassCard>
           </ScrollView>
         </View>
@@ -894,9 +905,8 @@ const styles = StyleSheet.create({
     gap: 8
   },
   marketRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'column',
+    gap: 7,
     backgroundColor: THEME.colors.surfaceContainer,
     borderWidth: 1,
     borderColor: THEME.colors.hairline,
@@ -914,8 +924,7 @@ const styles = StyleSheet.create({
   marketTitleLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 6
+    gap: 6
   },
   topBadge: {
     backgroundColor: THEME.colors.successContainer,
@@ -935,19 +944,27 @@ const styles = StyleSheet.create({
     color: THEME.colors.textPrimary,
     flex: 1
   },
+  probBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
   probBarTrack: {
-    height: 4,
-    borderRadius: 2,
+    flex: 1,
+    height: 5,
+    borderRadius: 3,
     backgroundColor: THEME.colors.surfaceHighest,
     overflow: 'hidden'
   },
   probBarFill: {
     height: '100%',
-    borderRadius: 2
+    borderRadius: 3
   },
   marketRightMetrics: {
-    alignItems: 'flex-end',
-    gap: 3
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8
   },
   probAndOddRow: {
     flexDirection: 'row',

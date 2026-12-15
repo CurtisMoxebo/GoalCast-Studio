@@ -610,6 +610,7 @@ export class MobileApiService {
         homeTeam: game.homeTeam,
         awayTeam: game.awayTeam,
         competition: game.competition,
+        kickoffTime: game.kickoffTime,
         espnEventId: game.espnEventId,
         espnLeagueCode: game.espnLeagueCode,
         homeTeamId: game.homeTeamId,

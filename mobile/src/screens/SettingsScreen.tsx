@@ -77,7 +77,6 @@ export const SettingsScreen: React.FC = () => {
 
   return (
     <View style={styles.screen}>
-      <StudioHeader online={pingStatus !== 'offline'} />
 
       <ScrollView
         style={styles.screen}

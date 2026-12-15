@@ -637,7 +637,6 @@ export const PostScreen: React.FC = () => {
       keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
       {/* Identical Studio Header Shell with ONLINE Pill (Mockup 16) */}
-      <StudioHeader online={true} />
 
       <ScrollView
         ref={scrollViewRef}

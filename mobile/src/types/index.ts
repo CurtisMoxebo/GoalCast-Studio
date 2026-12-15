@@ -74,6 +74,7 @@ export interface MarketProbabilityItem {
   valueScore: number; // Risk-adjusted Single-Bet Sharpe (> 0 for +EV, <= 0 for -EV)
   fairOdds?: number | null;
   kellyPct?: number | null; // Quarter-Kelly bankroll fraction (0..0.25)
+  lineMovement?: number | null; // Fair prob shift open -> current (>0 = sharp steam)
 }
 
 export interface HeadToHeadSummary {
@@ -116,6 +117,10 @@ export interface MatchAnalyticsResponse {
   isNeutralSite?: boolean;
   h2hSummary?: HeadToHeadSummary | null;
   sampleWindow?: SampleWindowMeta;
+  restDays?: {
+    home: number | null;
+    away: number | null;
+  };
 }
 
 export interface PredictionSelection {

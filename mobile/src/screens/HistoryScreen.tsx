@@ -13,15 +13,18 @@ import {
   Image,
   BackHandler,
   Platform,
-  StatusBar as RNStatusBar
+  StatusBar as RNStatusBar,
+  Animated,
+  Easing
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { THEME } from '../constants/theme';
 import { Ionicons } from '@expo/vector-icons';
-import { HistoryItem, MediaAsset, VoiceOption, VideoSettings } from '../types';
+import { HistoryItem, MediaAsset, VoiceOption, VideoSettings, MatchAnalyticsResponse } from '../types';
 import { VideoSettingsWizard } from '../components/VideoSettingsWizard';
 import { PreviewModal } from '../components/PreviewModal';
+import { MatchStatsPanel } from '../components/MatchStatsPanel';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
 import { sessionStore } from '../services/sessionStore';
@@ -158,6 +161,62 @@ export const HistoryScreen: React.FC<{
     undefined
   );
 
+  // Full-screen Match Stats Page for a tapped History game
+  const [statsHistoryGame, setStatsHistoryGame] = useState<HistoryItem['games'][number] | null>(null);
+  const [historyGameAnalytics, setHistoryGameAnalytics] = useState<MatchAnalyticsResponse | null>(null);
+  const [isLoadingHistoryStats, setIsLoadingHistoryStats] = useState(false);
+  const [historyStatsError, setHistoryStatsError] = useState<string | null>(null);
+  const statsPageSlideAnim = React.useRef(new Animated.Value(0)).current;
+
+  const loadHistoryGameStats = async (game: HistoryItem['games'][number]) => {
+    setIsLoadingHistoryStats(true);
+    setHistoryStatsError(null);
+    setHistoryGameAnalytics(null);
+    try {
+      const kickoff =
+        game.kickoffTime ||
+        (detailItem?.targetDate ? `${detailItem.targetDate}T15:00:00Z` : new Date().toISOString());
+      const data = await mobileApi.fetchMatchAnalytics({
+        id: game.id || `${game.homeTeam}_${game.awayTeam}`,
+        homeTeam: game.homeTeam,
+        awayTeam: game.awayTeam,
+        competition: game.competition || 'Football',
+        kickoffTime: kickoff
+      });
+      setHistoryGameAnalytics(data);
+    } catch (err: any) {
+      setHistoryStatsError(err?.message || 'Failed to load match statistics');
+    } finally {
+      setIsLoadingHistoryStats(false);
+    }
+  };
+
+  const closeHistoryGameStats = () => {
+    Animated.timing(statsPageSlideAnim, {
+      toValue: 0,
+      duration: 220,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true
+    }).start(({ finished }) => {
+      if (finished) {
+        setStatsHistoryGame(null);
+      }
+    });
+  };
+
+  const openHistoryGameStats = (game: HistoryItem['games'][number]) => {
+    triggerHaptic();
+    statsPageSlideAnim.setValue(0);
+    setStatsHistoryGame(game);
+    Animated.timing(statsPageSlideAnim, {
+      toValue: 1,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true
+    }).start();
+    loadHistoryGameStats(game);
+  };
+
   const loadHistory = async (forceRefresh = false) => {
     if (!forceRefresh && sessionStore.hasHistory()) {
       setHistory(sessionStore.getHistory() || []);
@@ -204,6 +263,10 @@ export const HistoryScreen: React.FC<{
         setIsRecapWizardActive(false);
         return true;
       }
+      if (statsHistoryGame) {
+        closeHistoryGameStats();
+        return true;
+      }
       if (scoreModalGame) {
         setScoreModalGame(null);
         return true;
@@ -233,6 +296,7 @@ export const HistoryScreen: React.FC<{
     isSelectMode,
     detailItem,
     isDetailMenuOpen,
+    statsHistoryGame,
     scoreModalGame,
     isRecapWizardActive,
     recapPreviewVisible,
@@ -717,26 +781,23 @@ export const HistoryScreen: React.FC<{
     <View style={styles.screen}>
       {!detailItem ? (
         <>
-          <StudioHeader
-            rightSlot={
-              isSelectMode ? (
+          {/* Header bar */}
+          <View style={styles.header}>
+            <View style={styles.historyTitleRow}>
+              <Text style={styles.title}>
+                {isSelectMode ? `${selectedIds.size} SELECTED` : 'PREDICTION HISTORY'}
+              </Text>
+              {isSelectMode ? (
                 <StudioButton
                   label="Done"
                   variant="secondary"
                   compact
                   onPress={handleExitSelectMode}
                 />
-              ) : undefined
-            }
-          />
-          {/* Header bar (Mockup 13) */}
-          <View style={styles.header}>
-            <View style={styles.historyTitleRow}>
-              <Text style={styles.title}>
-                {isSelectMode ? `${selectedIds.size} SELECTED` : 'PREDICTION HISTORY'}
-              </Text>
-              {!isSelectMode && history.length > 0 && (
-                <StatusBadge label={`${history.length} GROUPS`} tone="neutral" mono />
+              ) : (
+                history.length > 0 && (
+                  <StatusBadge label={`${history.length} GROUPS`} tone="neutral" mono />
+                )
               )}
             </View>
             <Text style={styles.subtitle}>
@@ -890,6 +951,37 @@ export const HistoryScreen: React.FC<{
             }}
           />
         </View>
+      ) : statsHistoryGame ? (
+        /* Full-Screen Match Stats Page for Selected History Game (slides up from bottom) */
+        <Animated.View
+          style={[
+            styles.detailPageContainer,
+            {
+              opacity: statsPageSlideAnim,
+              transform: [
+                {
+                  translateY: statsPageSlideAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [120, 0]
+                  })
+                }
+              ]
+            }
+          ]}
+        >
+          <TaskHeader
+            title={`${statsHistoryGame.homeTeam.toUpperCase()} VS ${statsHistoryGame.awayTeam.toUpperCase()}`}
+            subtitle="Probabilities & Match Stats"
+            onBack={closeHistoryGameStats}
+          />
+          <MatchStatsPanel
+            analytics={historyGameAnalytics}
+            loading={isLoadingHistoryStats}
+            error={historyStatsError}
+            selectedCodes={(statsHistoryGame.selections || []).map((s) => s.code)}
+            onRetry={() => loadHistoryGameStats(statsHistoryGame)}
+          />
+        </Animated.View>
       ) : (
         /* Full-Page Game Group Details View (Mockup 14) */
         <View style={styles.detailPageContainer}>
@@ -917,38 +1009,42 @@ export const HistoryScreen: React.FC<{
                   setDetailItem(null);
                 }}
                 rightSlot={
-                  <TouchableOpacity
-                    style={styles.detailTrashCircleBtn}
-                    onPress={() => handleDeleteSingle(detailItem)}
-                    disabled={isDeleting}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    {isDeleting ? (
-                      <ActivityIndicator size="small" color={THEME.colors.onErrorContainer} />
-                    ) : (
-                      <Ionicons name="trash-outline" size={18} color={THEME.colors.onErrorContainer} />
-                    )}
-                  </TouchableOpacity>
+                  <View style={styles.detailHeaderActionsRow}>
+                    <TouchableOpacity
+                      style={styles.detailFetchScoresCircleBtn}
+                      onPress={() => handleFetchAiGroupScores(detailItem)}
+                      disabled={isFetchingAiScores}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      {isFetchingAiScores ? (
+                        <ActivityIndicator size="small" color={THEME.colors.tertiary} />
+                      ) : (
+                        <Ionicons name="sparkles" size={17} color={THEME.colors.tertiary} />
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.detailMenuCircleBtn}
+                      onPress={() => setIsDetailMenuOpen((prev) => !prev)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      {isDeleting || isSharing || isGeneratingRecap ? (
+                        <ActivityIndicator size="small" color={THEME.colors.primary} />
+                      ) : (
+                        <Ionicons name="ellipsis-vertical" size={18} color={THEME.colors.textPrimary} />
+                      )}
+                    </TouchableOpacity>
+                  </View>
                 }
               />
             );
           })()}
 
-            {/* Games and Predictions List (Mockup 14) */}
+            {/* Games and Predictions List */}
             <ScrollView
               style={styles.detailModalScroll}
               contentContainerStyle={[styles.detailModalScrollContent, { paddingBottom: 40 }]}
               showsVerticalScrollIndicator={true}
             >
-              {/* Broadcast Cyan Auto-Fetch Official Final Scores CTA (Mockup 14) */}
-              <StudioButton
-                label={isFetchingAiScores ? 'Fetching Official Scores...' : 'Auto-Fetch Official Final Scores'}
-                icon="sparkles"
-                variant="tertiary"
-                loading={isFetchingAiScores}
-                onPress={() => handleFetchAiGroupScores(detailItem)}
-                style={{ marginBottom: 14 }}
-              />
               {detailItem?.games?.map((game, idx) => {
                 const selections = game.selections || [];
                 const outcomeVal = evaluateGameStatusFromScore(game);
@@ -966,16 +1062,15 @@ export const HistoryScreen: React.FC<{
                       outcomeVal === 'HIT' && styles.gameCardHit,
                       outcomeVal === 'MISS' && styles.gameCardMiss
                     ]}
-                    onPress={() => openScoreModal(game)}
+                    onPress={() => openHistoryGameStats(game)}
                     activeOpacity={0.8}
                   >
-                    {/* Top Meta Row: Competition + Tap Score to Edit (Mockup 14) */}
+                    {/* Top Meta Row: Competition & Kickoff */}
                     <View style={styles.gameCardMetaRow}>
                       <Text style={styles.gameCardCompLabel} numberOfLines={1}>
                         {game.competition || 'Football'}
                         {game.kickoffTime ? ` · ${formatKickoffTime(game.kickoffTime)}` : ''}
                       </Text>
-                      <Text style={styles.tapToEditLabel}>Tap Score to Edit</Text>
                     </View>
 
                     {/* Teams & Score / Kickoff Time Hero Row */}
@@ -1056,55 +1151,128 @@ export const HistoryScreen: React.FC<{
                   </TouchableOpacity>
                 );
               })}
-
-              {/* Group Actions Card (Mockup 14) */}
-              {(() => {
-                const allScoresSet = areAllGameScoresSet(detailItem.games || []);
-                return (
-                  <GlassCard style={styles.groupActionsCard}>
-                    <SectionEyebrow label="Group Actions" />
-                    <View style={styles.groupActionsRow}>
-                      <StudioButton
-                        label="Replay Video"
-                        icon="play-circle-outline"
-                        variant="secondary"
-                        compact
-                        onPress={() => handleWatchVideo(detailItem)}
-                        style={{ flex: 1 }}
-                      />
-                      <StudioButton
-                        label="Share Video"
-                        icon="share-social-outline"
-                        variant="secondary"
-                        compact
-                        loading={isSharing}
-                        onPress={() => handleShareVideo(detailItem)}
-                        style={{ flex: 1 }}
-                      />
-                    </View>
-                    <StudioButton
-                      label="Generate Recap Image"
-                      icon="image-outline"
-                      variant="secondary"
-                      compact
-                      loading={isGeneratingRecap}
-                      onPress={() => handleOpenRecapImage(detailItem)}
-                    />
-                    <StudioButton
-                      label={
-                        allScoresSet
-                          ? 'Generate Results Recap Video'
-                          : 'Set All Final Scores for Recap Video'
-                      }
-                      icon="videocam-outline"
-                      variant="primary"
-                      disabled={!allScoresSet}
-                      onPress={() => handleOpenRecapVideoWizard(detailItem)}
-                    />
-                  </GlassCard>
-                );
-              })()}
             </ScrollView>
+
+            {/* Detail Actions Menu Modal */}
+            <Modal
+              visible={isDetailMenuOpen}
+              transparent={true}
+              animationType="fade"
+              onRequestClose={() => setIsDetailMenuOpen(false)}
+            >
+              <TouchableOpacity
+                style={styles.detailMenuBackdrop}
+                activeOpacity={1}
+                onPress={() => setIsDetailMenuOpen(false)}
+              >
+                <View style={styles.detailMenuSheet}>
+                  {(() => {
+                    const allScoresSet = areAllGameScoresSet(detailItem.games || []);
+                    return (
+                      <>
+                        <TouchableOpacity
+                          style={styles.detailMenuItem}
+                          disabled={isFetchingAiScores}
+                          onPress={() => {
+                            setIsDetailMenuOpen(false);
+                            handleFetchAiGroupScores(detailItem);
+                          }}
+                        >
+                          <Ionicons name="sparkles" size={18} color={THEME.colors.tertiary} />
+                          <Text style={styles.detailMenuItemText}>
+                            {isFetchingAiScores ? 'Fetching Official Scores...' : 'Auto-Fetch Official Final Scores'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.detailMenuItem}
+                          onPress={() => {
+                            setIsDetailMenuOpen(false);
+                            handleWatchVideo(detailItem);
+                          }}
+                        >
+                          <Ionicons name="play-circle-outline" size={18} color={THEME.colors.textPrimary} />
+                          <Text style={styles.detailMenuItemText}>Replay Video</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.detailMenuItem}
+                          disabled={isSharing}
+                          onPress={() => {
+                            setIsDetailMenuOpen(false);
+                            handleShareVideo(detailItem);
+                          }}
+                        >
+                          <Ionicons name="share-social-outline" size={18} color={THEME.colors.textPrimary} />
+                          <Text style={styles.detailMenuItemText}>
+                            {isSharing ? 'Sharing Video...' : 'Share Video'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.detailMenuItem}
+                          disabled={isGeneratingRecap}
+                          onPress={() => {
+                            setIsDetailMenuOpen(false);
+                            handleOpenRecapImage(detailItem);
+                          }}
+                        >
+                          <Ionicons name="image-outline" size={18} color={THEME.colors.textPrimary} />
+                          <Text style={styles.detailMenuItemText}>
+                            {isGeneratingRecap ? 'Generating Recap Image...' : 'Generate Recap Image'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.detailMenuItem,
+                            !allScoresSet && styles.detailMenuItemDisabled
+                          ]}
+                          disabled={!allScoresSet}
+                          onPress={() => {
+                            setIsDetailMenuOpen(false);
+                            handleOpenRecapVideoWizard(detailItem);
+                          }}
+                        >
+                          <Ionicons
+                            name="videocam-outline"
+                            size={18}
+                            color={allScoresSet ? THEME.colors.primary : THEME.colors.textMuted}
+                          />
+                          <Text
+                            style={[
+                              styles.detailMenuItemText,
+                              allScoresSet && { color: THEME.colors.primary },
+                              !allScoresSet && { color: THEME.colors.textMuted }
+                            ]}
+                          >
+                            {allScoresSet
+                              ? 'Generate Results Recap Video'
+                              : 'Set All Final Scores for Recap Video'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <View style={styles.detailMenuDivider} />
+
+                        <TouchableOpacity
+                          style={styles.detailMenuItem}
+                          disabled={isDeleting}
+                          onPress={() => {
+                            setIsDetailMenuOpen(false);
+                            handleDeleteSingle(detailItem);
+                          }}
+                        >
+                          <Ionicons name="trash-outline" size={18} color={THEME.colors.error} />
+                          <Text style={[styles.detailMenuItemText, { color: THEME.colors.error }]}>
+                            Delete History
+                          </Text>
+                        </TouchableOpacity>
+                      </>
+                    );
+                  })()}
+                </View>
+              </TouchableOpacity>
+            </Modal>
         </View>
       )}
 
@@ -1598,8 +1766,12 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.primary
   },
   detailMenuBackdrop: {
-    ...StyleSheet.absoluteFill,
-    zIndex: 20
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'flex-start',
+    alignItems: 'flex-end',
+    paddingTop: 64,
+    paddingRight: 16
   },
   detailMenuDropdown: {
     position: 'absolute',
@@ -2575,5 +2747,38 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: THEME.colors.primary
+  },
+  detailHeaderActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
+  detailFetchScoresCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: THEME.colors.tertiaryContainer,
+    borderWidth: 1,
+    borderColor: THEME.colors.tertiaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  detailMenuCircleBtn: {
+    padding: 4,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  detailMenuSheet: {
+    width: 268,
+    backgroundColor: THEME.colors.surfaceHigh,
+    borderRadius: THEME.borderRadius.lg,
+    borderWidth: 1,
+    borderColor: THEME.colors.hairline,
+    paddingVertical: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 12
   }
 });

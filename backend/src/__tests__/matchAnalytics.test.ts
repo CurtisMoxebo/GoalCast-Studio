@@ -13,7 +13,8 @@ import {
   computeShotXgProxy,
   computeRiskAdjustedValueScore,
   computeQuarterKelly,
-  selectOptimalMatchWindow
+  selectOptimalMatchWindow,
+  computeFatigueAdjustment
 } from '../services/analytics/matchAnalyticsService';
 
 test('MatchAnalytics: americanToDecimal converts positive and negative American odds', () => {
@@ -149,29 +150,46 @@ test('MatchAnalytics: estimateTeamStrength adjusts for SoS, opponent xG, red car
   assert.ok(withElitePrior.defense < 1.1);
 });
 
-test('MatchAnalytics: risk-adjusted Sharpe value score ranks safe +EV over longshots, traps, and -EV', () => {
-  const safePosEv = computeRiskAdjustedValueScore(0.72, 1.48); // +6.56% EV, high hit rate
-  const medPosEv = computeRiskAdjustedValueScore(0.45, 2.40); // +8.0% EV, riskier
-  const longshotPosEv = computeRiskAdjustedValueScore(0.25, 4.40); // +10.0% EV, very risky
-  const trap103PosEv = computeRiskAdjustedValueScore(0.98, 1.03); // +0.94% EV, 1.03 noise trap
-  const safeNegEv = computeRiskAdjustedValueScore(0.72, 1.35); // -2.8% EV, safe
-  const longshotNegEv = computeRiskAdjustedValueScore(0.22, 4.45); // -2.1% EV, risky
-  const trap103NegEv = computeRiskAdjustedValueScore(0.96, 1.03); // -1.1% EV, 1.03 trap
+test('MatchAnalytics: tiered low-risk/high-reward value score rejects 12% longshots and 1.02 traps', () => {
+  const primePosEv = computeRiskAdjustedValueScore(0.66, 1.62, { oddsSource: 'live' }); // +6.9% EV, sweet spot
+  const primeSaferPosEv = computeRiskAdjustedValueScore(0.68, 1.55, { oddsSource: 'live' }); // +5.4% EV, safer
+  const primeRiskierPosEv = computeRiskAdjustedValueScore(0.52, 2.04, { oddsSource: 'live' }); // +6.1% EV, riskier
+  const primeFairNegEv = computeRiskAdjustedValueScore(0.62, 1.56, { oddsSource: 'live' }); // -3.3% EV, prime playable
+  const longshot12Pct = computeRiskAdjustedValueScore(0.12, 12.0, { oddsSource: 'live' }); // +44% EV but 12% lottery!
+  const trap102PosEv = computeRiskAdjustedValueScore(0.99, 1.02, { oddsSource: 'live' }); // +1.0% EV but 1.02 trap!
+  const trap102NegEv = computeRiskAdjustedValueScore(0.96, 1.02, { oddsSource: 'live' }); // -2.1% EV, 1.02 trap!
 
-  assert.ok(safePosEv > 0 && medPosEv > 0 && longshotPosEv > 0);
-  assert.ok(safeNegEv <= 0 && longshotNegEv <= 0 && trap103NegEv <= 0);
+  // Every Prime Tier-1 pick (>= 50% P, >= 1.25 odds) strictly beats 12% longshots AND 1.02 traps
+  assert.ok(primePosEv >= 1.0 && primeFairNegEv >= 1.0);
+  assert.ok(longshot12Pct < 0.5 && trap102PosEv < 0.5 && trap102NegEv < 0.5);
+  assert.ok(primeFairNegEv > longshot12Pct);
+  assert.ok(primeFairNegEv > trap102PosEv);
+  assert.ok(primeFairNegEv > trap102NegEv);
 
-  // Safe +EV beats riskier higher-raw-EV bets AND beats 1.03 trap
-  assert.ok(safePosEv > medPosEv);
-  assert.ok(medPosEv > longshotPosEv);
-  assert.ok(safePosEv > trap103PosEv);
+  // Inside Tier 1: +EV prime beats -EV prime, and safer +EV (68% @ 1.55) beats riskier +EV (52% @ 2.04)
+  assert.ok(primePosEv > primeFairNegEv);
+  assert.ok(primeSaferPosEv > primeRiskierPosEv);
 
-  // Every +EV beats every -EV
-  assert.ok(longshotPosEv > safeNegEv);
-
-  // Under -EV, risk preference does NOT invert (safe pick beats risky longshot and 1.03 trap)
-  assert.ok(safeNegEv > longshotNegEv);
-  assert.ok(safeNegEv > trap103NegEv);
+  // Extreme mismatch check (e.g. Man City vs League Two): #1 pick must NEVER be 1.02 or 12%
+  const mismatchMarkets = calculateMatchMarkets({
+    homeTeam: 'Manchester City',
+    awayTeam: 'Bradford City',
+    lambdaHome: 2.9,
+    lambdaAway: 0.45,
+    liveOdds: {
+      '1': 1.07,
+      'X': 12.0,
+      '2': 26.0,
+      'OVER_2.5_GOALS': 1.40,
+      'UNDER_2.5_GOALS': 2.85,
+      'HOME_OVER_0.5_GOALS': 1.02,
+      'HOME_OVER_1.5_GOALS': 1.28,
+      'AWAY_OVER_1.5_GOALS': 11.5
+    }
+  });
+  const topPick = mismatchMarkets[0];
+  assert.ok(topPick.probability >= 0.50, `Top pick probability too low: ${topPick.label} (${topPick.probability})`);
+  assert.ok((topPick.decimalOdds ?? 0) >= 1.25, `Top pick odds too low: ${topPick.label} (${topPick.decimalOdds})`);
 
   // Quarter-Kelly sanity
   assert.ok((computeQuarterKelly(0.72, 1.48) ?? 0) > (computeQuarterKelly(0.45, 2.40) ?? 0));
@@ -338,4 +356,72 @@ test('MatchAnalytics: selectOptimalMatchWindow adapts sample size to goal volati
   assert.ok(earlyRes.selected.length >= 10);
   assert.equal(earlyRes.selected[0].isPriorSeason, false);
   assert.equal(earlyRes.selected[earlyRes.selected.length - 1].isPriorSeason, true);
+});
+
+test('MatchAnalytics: overdispersion thickens tails, fatigue penalizes short rest, and live+steam rank properly', () => {
+  // 1. Overdispersion alpha > 0 sums to 1.0 and increases tail probability (0-0 and Over 3.5) vs pure Poisson
+  const poissonMat = computeDixonColesMatrix(1.6, 1.3, -0.08, 11, 0);
+  const nbMat = computeDixonColesMatrix(1.6, 1.3, -0.08, 11, 0.08);
+  let nbSum = 0;
+  let pOver35Pois = 0;
+  let pOver35Nb = 0;
+  for (let h = 0; h < nbMat.length; h++) {
+    for (let a = 0; a < nbMat[h].length; a++) {
+      nbSum += nbMat[h][a];
+      if (h + a >= 4) {
+        pOver35Pois += poissonMat[h][a];
+        pOver35Nb += nbMat[h][a];
+      }
+    }
+  }
+  assert.ok(Math.abs(nbSum - 1) < 1e-6);
+  assert.ok(nbMat[0][0] > poissonMat[0][0]);
+  assert.ok(pOver35Nb > pOver35Pois);
+
+  // 2. Fatigue adjustment: Home on 2.5 days rest + 4 matches in 14d vs Away on 7 days rest
+  const refMs = new Date('2026-12-15T20:00:00Z').getTime();
+  const makeGame = (daysAgo: number) => ({
+    eventId: String(daysAgo),
+    date: new Date(refMs - daysAgo * 86400000).toISOString(),
+    competition: 'EPL',
+    isHome: true,
+    opponent: 'Opp',
+    teamGoals: 1,
+    opponentGoals: 1,
+    result: 'D' as const
+  });
+  const fat = computeFatigueAdjustment(
+    [makeGame(2.5), makeGame(5.5), makeGame(9), makeGame(13)],
+    [makeGame(7), makeGame(14)],
+    refMs
+  );
+  assert.ok(fat.homeAttackMult < 1.0);
+  assert.ok(fat.awayAttackMult > 1.0);
+  assert.equal(fat.homeRestDays, 2.5);
+  assert.equal(fat.awayRestDays, 7);
+
+  // 3. Live odds outrank calibrated odds; sharp steam boosts +EV while drift damps it
+  const liveScore = computeRiskAdjustedValueScore(0.60, 1.85, { oddsSource: 'live', lineMovement: 0 });
+  const calScore = computeRiskAdjustedValueScore(0.60, 1.85, { oddsSource: 'calibrated', lineMovement: 0 });
+  const steamScore = computeRiskAdjustedValueScore(0.60, 1.85, { oddsSource: 'live', lineMovement: 0.05 });
+  const driftScore = computeRiskAdjustedValueScore(0.60, 1.85, { oddsSource: 'live', lineMovement: -0.06 });
+  assert.ok(liveScore > calScore);
+  assert.ok(steamScore > liveScore);
+  assert.ok(driftScore < liveScore);
+
+  // 4. Full total-line shift (open o4.5 -> close o3.5) correctly detects Under steam (negative Over drift)
+  const markets = calculateMatchMarkets({
+    homeTeam: 'Bayern Munich',
+    awayTeam: 'Werder Bremen',
+    lambdaHome: 2.3,
+    lambdaAway: 1.2,
+    liveOdds: { '1': 1.32, 'X': 5.5, '2': 6.5, 'OVER_3.5_GOALS': 1.64, 'UNDER_3.5_GOALS': 2.15 },
+    mainTotalLine: 3.5,
+    openOdds: { '1': 1.16, 'X': 7.5, '2': 9.5, 'OVER_4.5_GOALS': 2.15, 'UNDER_4.5_GOALS': 1.60 },
+    openTotalLine: 4.5
+  });
+  const homeWin = markets.find((m) => m.code === '1')!;
+  const under35 = markets.find((m) => m.code === 'UNDER_3.5_GOALS')!;
+  assert.ok((homeWin.lineMovement ?? 0) < -0.04, `Expected negative homeWin drift, got ${homeWin.lineMovement}`);
+  assert.ok((under35.lineMovement ?? 0) > 0.02, `Expected positive Under 3.5 steam, got ${under35.lineMovement}`);
 });

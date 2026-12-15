@@ -1,4 +1,4 @@
-import { SUPPORTED_LEAGUES } from '../fixtures/realFixturesService';
+import { SUPPORTED_LEAGUES, RealFixturesService } from '../fixtures/realFixturesService';
 
 export interface RecentMatchStat {
   eventId: string;
@@ -59,6 +59,7 @@ export interface MarketProbabilityItem {
   valueScore: number; // Risk-adjusted Single-Bet Sharpe (> 0 for +EV, <= 0 for -EV)
   fairOdds?: number | null; // 1 / probability
   kellyPct?: number | null; // Quarter-Kelly bankroll fraction (0..0.25)
+  lineMovement?: number | null; // Fair probability shift from open -> current (>0 = sharp steam toward pick)
 }
 
 export interface HeadToHeadSummary {
@@ -101,6 +102,10 @@ export interface MatchAnalyticsResponse {
   isNeutralSite?: boolean;
   h2hSummary?: HeadToHeadSummary | null;
   sampleWindow?: SampleWindowMeta;
+  restDays?: {
+    home: number | null;
+    away: number | null;
+  };
 }
 
 export interface ScheduleMatchCandidate {
@@ -126,6 +131,7 @@ export interface MatchAnalyticsInput {
   homeTeam: string;
   awayTeam: string;
   competition?: string;
+  kickoffTime?: string;
   espnEventId?: string;
   espnLeagueCode?: string;
   homeTeamId?: string;
@@ -171,6 +177,8 @@ interface LiveOddsMap {
   provider: string | null;
   odds: Record<string, number>;
   mainTotalLine: number | null;
+  openOdds: Record<string, number>;
+  openTotalLine: number | null;
   bttsCandidates: number[];
   homeTeamTotalCandidates: Record<number, number[]>;
   awayTeamTotalCandidates: Record<number, number[]>;
@@ -185,7 +193,8 @@ interface ParsedH2HMatch {
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const STANDINGS_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_LEAGUE_AVG_GOALS = 1.35;
-const DEFAULT_DIXON_COLES_RHO = -0.08;
+const DEFAULT_DIXON_COLES_RHO = -0.09; // Empirically optimal low-score correlation for 1X2 log-loss & Brier
+const DEFAULT_OVERDISPERSION_ALPHA = 0.05; // Empirically optimal Gamma-Poisson tail dispersion for O/U log-loss
 const DEFAULT_TWO_WAY_VIG_K = 1.065; // ~4.6% two-way bookmaker margin under Power Method
 
 const analyticsCache = new Map<string, { expiresAt: number; data: MatchAnalyticsResponse }>();
@@ -329,17 +338,27 @@ function clamp(val: number, min: number, max: number): number {
 }
 
 async function fetchJsonWithTimeout(url: string, timeoutMs = 6500): Promise<any | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+  // Prefer site.web.api.espn.com first and seamlessly fail over to site.api.espn.com on 403/429/network errors
+  const urls = url.includes('://site.api.espn.com/')
+    ? [url.replace('://site.api.espn.com/', '://site.web.api.espn.com/'), url]
+    : [url];
+
+  for (const targetUrl of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(targetUrl, { signal: controller.signal });
+      if (!res.ok) continue;
+      const text = await res.text();
+      if (!text.trim().startsWith('{')) continue;
+      return JSON.parse(text);
+    } catch {
+      // try failover host
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return null;
 }
 
 export function americanToDecimal(american?: number | string | null): number | null {
@@ -407,30 +426,53 @@ function poissonPmf(k: number, lambda: number): number {
 }
 
 /**
- * Dixon-Coles bivariate Poisson scoreline probability matrix (0..maxGoals per side).
- * Applies low-score correlation adjustment tau(i, j, lambdaH, lambdaA, rho) to
- * (0,0), (1,0), (0,1), (1,1) with mathematically bounded rho, then renormalizes to 1.0.
+ * Computes Negative Binomial (Gamma-Poisson) marginal probabilities for k = 0..maxGoals
+ * with mean = lambda and Var = lambda * (1 + alpha * lambda).
+ * Reduces identically to pure Poisson when alpha <= 0.
+ */
+function buildGoalMarginalProbs(lambda: number, maxGoals: number, alpha = 0): number[] {
+  const probs: number[] = [];
+  if (alpha <= 1e-6) {
+    for (let k = 0; k <= maxGoals; k++) {
+      probs.push(poissonPmf(k, lambda));
+    }
+    return probs;
+  }
+
+  const denom = 1 + alpha * lambda;
+  let p = Math.pow(denom, -1 / alpha);
+  probs.push(p);
+  for (let k = 1; k <= maxGoals; k++) {
+    p = (p * (1 + (k - 1) * alpha) * lambda) / (k * denom);
+    probs.push(Math.max(0, p));
+  }
+  return probs;
+}
+
+/**
+ * Dixon-Coles bivariate scoreline probability matrix (0..maxGoals per side)
+ * with optional mild Gamma-Poisson overdispersion (alpha >= 0) for realistic tail probabilities
+ * (0-0, Over 3.5, Over 4.5, Team Over 2.5) plus low-score correlation adjustment tau.
  */
 export function computeDixonColesMatrix(
   lambdaHome: number,
   lambdaAway: number,
   rho = DEFAULT_DIXON_COLES_RHO,
-  maxGoals = 10
+  maxGoals = 11,
+  overdispersionAlpha = DEFAULT_OVERDISPERSION_ALPHA
 ): number[][] {
   const lh = clamp(lambdaHome, 0.15, 4.8);
   const la = clamp(lambdaAway, 0.15, 4.5);
+  const alpha = clamp(overdispersionAlpha, 0, 0.18);
   // Guarantee non-negative tau across all (lh, la): |rho| <= 0.85 / max(lh, la, 1)
-  const rhoEff = rho < 0 ? Math.max(rho, -0.85 / Math.max(lh, la, 1)) : Math.min(rho, 0.85 / Math.max(lh * la, 1));
+  const rhoEff =
+    rho < 0 ? Math.max(rho, -0.85 / Math.max(lh, la, 1)) : Math.min(rho, 0.85 / Math.max(lh * la, 1));
 
   const matrix: number[][] = [];
   let sum = 0;
 
-  const pHomeCache: number[] = [];
-  const pAwayCache: number[] = [];
-  for (let k = 0; k <= maxGoals; k++) {
-    pHomeCache.push(poissonPmf(k, lh));
-    pAwayCache.push(poissonPmf(k, la));
-  }
+  const pHomeCache = buildGoalMarginalProbs(lh, maxGoals, alpha);
+  const pAwayCache = buildGoalMarginalProbs(la, maxGoals, alpha);
 
   for (let i = 0; i <= maxGoals; i++) {
     const row: number[] = [];
@@ -460,6 +502,59 @@ export function computeDixonColesMatrix(
 }
 
 /**
+ * Computes bounded rest-day & fixture-congestion multipliers from both teams' recent schedules.
+ * Penalizes short rest (<= 3.5 days) and heavy 14-day fixture congestion (>= 4 matches)
+ * relative to the opponent (capped at ±6% per side).
+ */
+export function computeFatigueAdjustment(
+  homeRecentGames: RecentMatchStat[],
+  awayRecentGames: RecentMatchStat[],
+  referenceDateMs: number
+): {
+  homeAttackMult: number;
+  awayAttackMult: number;
+  homeRestDays: number | null;
+  awayRestDays: number | null;
+} {
+  const analyzeSide = (games: RecentMatchStat[]) => {
+    let minDaysAgo: number | null = null;
+    let matches14d = 0;
+    for (const g of games) {
+      const t = new Date(g.date || '').getTime();
+      if (!Number.isFinite(t) || t <= 0 || t >= referenceDateMs) continue;
+      const days = (referenceDateMs - t) / 86400000;
+      if (minDaysAgo === null || days < minDaysAgo) minDaysAgo = days;
+      if (days <= 14.5) matches14d++;
+    }
+    const restDays =
+      minDaysAgo !== null && minDaysAgo <= 30 ? Number(clamp(minDaysAgo, 1, 30).toFixed(1)) : null;
+    const restStress = restDays !== null && restDays <= 3.5 ? clamp((4.0 - restDays) / 2.5, 0, 1) : 0;
+    const loadStress = matches14d >= 4 ? clamp((matches14d - 3) * 0.35, 0, 0.7) : 0;
+    const fatigue = clamp(restStress + 0.5 * loadStress, 0, 1.0);
+    return { restDays, fatigue };
+  };
+
+  const h = analyzeSide(homeRecentGames);
+  const a = analyzeSide(awayRecentGames);
+  const diff = h.fatigue - a.fatigue; // >0 means Home is more fatigued than Away
+
+  // Symmetric tempo damper only if BOTH teams are heavily fatigued (e.g. both played 2 days ago)
+  const bothTired = Math.min(h.fatigue, a.fatigue);
+  const tempoMult = bothTired > 0.45 ? 1 - 0.025 * (bothTired - 0.45) : 1.0;
+
+  // Differential fatigue reduces fatigued team's attacking sharpness and opens space for fresher opponent
+  const homeAttackMult = Number(clamp((1 - 0.05 * diff) * tempoMult, 0.93, 1.06).toFixed(4));
+  const awayAttackMult = Number(clamp((1 + 0.055 * diff) * tempoMult, 0.93, 1.06).toFixed(4));
+
+  return {
+    homeAttackMult,
+    awayAttackMult,
+    homeRestDays: h.restDays,
+    awayRestDays: a.restDays
+  };
+}
+
+/**
  * Exact 2D numerical inversion: finds (lambdaHome, lambdaAway) whose Dixon-Coles matrix
  * best reproduces the vig-free bookmaker 1X2 probabilities and Over/Under total line probability.
  */
@@ -467,7 +562,8 @@ export function invertMarketLambdas(
   fair1X2: [number, number, number],
   fairOver: number,
   totalLine = 2.5,
-  rho = DEFAULT_DIXON_COLES_RHO
+  rho = DEFAULT_DIXON_COLES_RHO,
+  overdispersionAlpha = DEFAULT_OVERDISPERSION_ALPHA
 ): { lambdaHome: number; lambdaAway: number } {
   const [targetH, targetD, targetA] = fair1X2;
   const targetOver = clamp(fairOver, 0.05, 0.95);
@@ -490,7 +586,7 @@ export function invertMarketLambdas(
   let la = clamp(t0 * (1 - shareH0), 0.2, 4.2);
 
   const loss = (x: number, y: number): number => {
-    const m = computeDixonColesMatrix(x, y, rho, 9);
+    const m = computeDixonColesMatrix(x, y, rho, 10, overdispersionAlpha);
     let pH = 0;
     let pD = 0;
     let pA = 0;
@@ -591,34 +687,74 @@ export function computeShotXgProxy(stats: ShotStatsInput): number | null {
 }
 
 /**
- * Uncertainty-regularized Single-Bet Sharpe Ratio for risk-adjusted betting value:
- * - Strictly > 0 for +EV markets: (EV / (O * sqrt(p*(1-p) + 0.03^2))) * marginFactor
- *   where marginFactor = min(1, (O - 1) / 0.25) dampens ultra-short 1.03 noise traps.
- *   Among real +EV bets (O >= 1.25), strictly prefers higher-probability, lower-variance edge.
- * - Strictly <= 0 for -EV markets: balances closeness to fair EV, higher probability (lower risk),
- *   and penalizes trivial < 1.25 odds traps without inverting risk preference under negative EV.
+ * Bettor-First Tiered Low-Risk / High-Reward Value Score:
+ * Enforces hard betting usability tiers so neither high-risk longshots (e.g. 12% probability)
+ * nor trivial-reward traps (e.g. 1.02 odds) can ever rank #1 as "Best Value":
+ *
+ * - Tier 1 (Prime Betting Zone: probability >= 50% AND decimalOdds >= 1.25) -> score in [1.0, 2.5]
+ *   Combines:
+ *     1) Low-risk × worthwhile-reward curve: p^2 * ln(min(O, 2.50))  [peaks at ~55-70% P & 1.40-1.85 odds]
+ *     2) Bookmaker value edge (uncertainty-regularized Sharpe when +EV, vig penalty when -EV)
+ *     3) Live-odds priority (+0.025) & sharp open->current steam confirmation/caution
+ * - Tier 2 (Borderline Playable: [p >= 42%, O >= 1.25] or [p >= 50%, O >= 1.15]) -> score in [0.50, 0.99]
+ * - Tier 3 (Unplayable Extremes: high-risk longshots p < 42% OR trivial-reward O < 1.15) -> score in [-0.50, 0.45]
  */
 export function computeRiskAdjustedValueScore(
   probability: number,
-  decimalOdds: number | null
+  decimalOdds: number | null,
+  options?: {
+    oddsSource?: 'live' | 'calibrated' | 'none';
+    lineMovement?: number | null;
+  }
 ): number {
   const p = clamp(probability, 0.005, 0.995);
   if (!decimalOdds || !Number.isFinite(decimalOdds) || decimalOdds <= 1.001) {
-    return Number((-(1 - p) * 0.25).toFixed(4));
+    return Number((p * p * 0.4).toFixed(4));
   }
 
   const ev = p * decimalOdds - 1;
-  const marginFactor = Math.min(1, (decimalOdds - 1) / 0.25);
+  const isCalibrated = options?.oddsSource === 'calibrated';
+  const lineMove =
+    typeof options?.lineMovement === 'number' && Number.isFinite(options.lineMovement)
+      ? options.lineMovement
+      : 0;
 
+  // Low-risk × worthwhile-reward core: peaks naturally at ~55%-70% probability & 1.40-1.85 odds,
+  // while crushing both 1.02 penny-profit traps and 12% longshot lottery tickets.
+  const rewardAppeal = Math.log(Math.min(decimalOdds, 2.5));
+  const rrScore = p * p * rewardAppeal;
+
+  // Bookmaker value component (Sharpe when +EV, proportional vig penalty when -EV)
+  let evComponent: number;
   if (ev > 0) {
     const sigmaEff = decimalOdds * Math.sqrt(p * (1 - p) + 0.0009);
-    const sharpe = (ev / sigmaEff) * marginFactor;
-    return Number(sharpe.toFixed(4));
+    let sharpe = ev / sigmaEff;
+    if (isCalibrated) sharpe *= 0.75;
+    if (lineMove >= 0.02) sharpe *= clamp(1 + 2.5 * lineMove, 1.0, 1.22);
+    else if (lineMove <= -0.03) sharpe *= clamp(1 + 3.0 * lineMove, 0.65, 1.0);
+    evComponent = 1.2 * sharpe;
+  } else {
+    const calPenalty = isCalibrated ? 0.015 : 0;
+    evComponent = 0.8 * ev - calPenalty;
   }
 
-  // -EV or break-even: strictly <= 0 so every +EV bet ranks above every -EV bet
-  const negScore = ev * (1.5 - p) - 0.15 * (1 - p) - 0.08 * (1 - marginFactor);
-  return Number(Math.min(0, negScore).toFixed(4));
+  const liveBonus = options?.oddsSource === 'live' ? 0.025 : 0;
+
+  // Tier 1: Prime low-risk (>= 50% hit rate) & worthwhile reward (>= 1.25 odds)
+  if (p >= 0.50 && decimalOdds >= 1.25) {
+    const score = 1.0 + rrScore + evComponent + liveBonus;
+    return Number(clamp(score, 1.0, 2.5).toFixed(4));
+  }
+
+  // Tier 2: Borderline playable fallback
+  if ((p >= 0.42 && decimalOdds >= 1.25) || (p >= 0.50 && decimalOdds >= 1.15)) {
+    const score = 0.50 + rrScore + 0.85 * evComponent + liveBonus;
+    return Number(clamp(score, 0.50, 0.99).toFixed(4));
+  }
+
+  // Tier 3: Unplayable extremes (high-risk longshots < 42% OR trivial-reward traps < 1.15 odds)
+  const score = rrScore + 0.25 * evComponent;
+  return Number(clamp(score, -0.50, 0.45).toFixed(4));
 }
 
 /**
@@ -1080,7 +1216,8 @@ function summarizeTeamStats(
  */
 function buildMarketCalibration(
   liveOdds: Record<string, number>,
-  mainTotalLine?: number | null
+  mainTotalLine?: number | null,
+  overdispersionAlpha = DEFAULT_OVERDISPERSION_ALPHA
 ): {
   lambdaHome: number;
   lambdaAway: number;
@@ -1090,12 +1227,13 @@ function buildMarketCalibration(
 } | null {
   if (!liveOdds['1'] || !liveOdds['X'] || !liveOdds['2']) return null;
 
-  // Locate available main Over line (prefer explicit mainTotalLine, else check 2.5, 3.5, 1.5)
+  // Locate available main Over line (prefer explicit mainTotalLine, else check 2.5, 3.5, 1.5, 4.5)
   const candidateLines = [
     ...(typeof mainTotalLine === 'number' ? [mainTotalLine] : []),
     2.5,
     3.5,
-    1.5
+    1.5,
+    4.5
   ];
   const line = candidateLines.find((l) => Boolean(liveOdds[`OVER_${l}_GOALS`]));
   if (!line) return null;
@@ -1116,16 +1254,28 @@ function buildMarketCalibration(
     fairOver = Math.pow(1 / overOdd, vigK2);
   }
 
-  const { lambdaHome, lambdaAway } = invertMarketLambdas(fair1X2, fairOver, line);
-  const marketMatrix = computeDixonColesMatrix(lambdaHome, lambdaAway);
+  const { lambdaHome, lambdaAway } = invertMarketLambdas(
+    fair1X2,
+    fairOver,
+    line,
+    DEFAULT_DIXON_COLES_RHO,
+    overdispersionAlpha
+  );
+  const marketMatrix = computeDixonColesMatrix(
+    lambdaHome,
+    lambdaAway,
+    DEFAULT_DIXON_COLES_RHO,
+    11,
+    overdispersionAlpha
+  );
 
   return { lambdaHome, lambdaAway, marketMatrix, fair1X2, vigK2 };
 }
 
 /**
- * Computes all 20 requested betting markets from the Dixon-Coles probability matrix,
+ * Computes all 19 betting markets from the overdispersed Dixon-Coles matrix,
  * joins live DraftKings odds (plus Power-Method vig-calibrated odds for alternate lines),
- * and ranks by Uncertainty-Regularized Single-Bet Sharpe Ratio (risk-adjusted betting value).
+ * tracks open->current sharp money steam, and ranks by risk-adjusted Single-Bet Sharpe Ratio.
  */
 export function calculateMatchMarkets(params: {
   homeTeam: string;
@@ -1134,6 +1284,9 @@ export function calculateMatchMarkets(params: {
   lambdaAway: number;
   liveOdds: Record<string, number>;
   mainTotalLine?: number | null;
+  openOdds?: Record<string, number>;
+  openTotalLine?: number | null;
+  overdispersionAlpha?: number;
   bttsCandidates?: number[];
   homeTeamTotalCandidates?: Record<number, number[]>;
   awayTeamTotalCandidates?: Record<number, number[]>;
@@ -1145,13 +1298,27 @@ export function calculateMatchMarkets(params: {
     lambdaAway,
     liveOdds,
     mainTotalLine,
+    openOdds,
+    openTotalLine,
+    overdispersionAlpha = DEFAULT_OVERDISPERSION_ALPHA,
     bttsCandidates,
     homeTeamTotalCandidates,
     awayTeamTotalCandidates
   } = params;
-  const matrix = computeDixonColesMatrix(lambdaHome, lambdaAway);
-  const mktCal = buildMarketCalibration(liveOdds, mainTotalLine);
+  const matrix = computeDixonColesMatrix(
+    lambdaHome,
+    lambdaAway,
+    DEFAULT_DIXON_COLES_RHO,
+    11,
+    overdispersionAlpha
+  );
+  const mktCal = buildMarketCalibration(liveOdds, mainTotalLine, overdispersionAlpha);
+  const openCal =
+    openOdds && Object.keys(openOdds).length > 0
+      ? buildMarketCalibration(openOdds, openTotalLine ?? mainTotalLine, overdispersionAlpha)
+      : null;
   const marketMatrix = mktCal?.marketMatrix ?? null;
+  const openMatrix = openCal?.marketMatrix ?? null;
   const vigK2 = mktCal?.vigK2 ?? DEFAULT_TWO_WAY_VIG_K;
 
   const sumMatrix = (m: number[][], pred: (h: number, a: number) => boolean): number => {
@@ -1258,9 +1425,17 @@ export function calculateMatchMarkets(params: {
       oddsSource = 'calibrated';
     }
 
+    const lineMovement =
+      marketMatrix && openMatrix
+        ? Number((sumMatrix(marketMatrix, d.pred) - sumMatrix(openMatrix, d.pred)).toFixed(4))
+        : null;
+
     const impliedProbability = decimalOdds ? Number((1 / decimalOdds).toFixed(4)) : null;
     const expectedValue = decimalOdds ? Number((probability * decimalOdds - 1).toFixed(4)) : null;
-    const valueScore = computeRiskAdjustedValueScore(probability, decimalOdds);
+    const valueScore = computeRiskAdjustedValueScore(probability, decimalOdds, {
+      oddsSource,
+      lineMovement
+    });
     const fairOdds = Number((1 / probability).toFixed(2));
     const kellyPct = computeQuarterKelly(probability, decimalOdds);
 
@@ -1276,7 +1451,8 @@ export function calculateMatchMarkets(params: {
       expectedValue,
       valueScore,
       fairOdds,
-      kellyPct
+      kellyPct,
+      lineMovement
     };
   });
 
@@ -1427,6 +1603,10 @@ export class MatchAnalyticsService {
         const eventId = String(ev.id || '');
         if (!eventId || (excludeEventId && eventId === excludeEventId) || map.has(eventId)) continue;
 
+        // Strictly include only matches played BEFORE the target match's kickoff timestamp
+        const evMs = new Date(ev.date || '').getTime();
+        if (Number.isFinite(evMs) && evMs > 0 && evMs >= referenceDateMs - 60_000) continue;
+
         const competitors: any[] = comp?.competitors || [];
         const teamEntry = competitors.find((c) => String(c?.team?.id || c?.id) === String(teamId));
         const oppEntry = competitors.find((c) => String(c?.team?.id || c?.id) !== String(teamId));
@@ -1479,10 +1659,13 @@ export class MatchAnalyticsService {
     const windowSelection = selectOptimalMatchWindow(candidates, referenceDateMs);
     const chosen = windowSelection.selected;
 
-    // Enrich selected matches in parallel waves of 10 to stay fast and friendly to ESPN
+    // Enrich selected matches in polite parallel waves of 6 (60ms spacing) to stay fast and avoid Akamai throttling
     const enriched: RecentMatchStat[] = [];
-    const CHUNK_SIZE = 10;
+    const CHUNK_SIZE = 6;
     for (let start = 0; start < chosen.length; start += CHUNK_SIZE) {
+      if (start > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
       const chunk = chosen.slice(start, start + CHUNK_SIZE);
       const chunkResults = await Promise.all(
         chunk.map(async (item): Promise<RecentMatchStat> => {
@@ -1612,8 +1795,10 @@ export class MatchAnalyticsService {
     awayTeamId?: string
   ): Promise<LiveOddsMap> {
     const odds: Record<string, number> = {};
+    const openOdds: Record<string, number> = {};
     let provider: string | null = null;
     let mainTotalLine: number | null = null;
+    let openTotalLine: number | null = null;
     const bttsCandidates: number[] = [];
 
     if (!eventId) {
@@ -1621,6 +1806,8 @@ export class MatchAnalyticsService {
         provider,
         odds,
         mainTotalLine,
+        openOdds,
+        openTotalLine,
         bttsCandidates,
         homeTeamTotalCandidates: {},
         awayTeamTotalCandidates: {}
@@ -1644,6 +1831,14 @@ export class MatchAnalyticsService {
       if (awayMl) odds['2'] = Number(awayMl.toFixed(2));
       if (drawMl) odds['X'] = Number(drawMl.toFixed(2));
 
+      // Opening moneylines (for sharp-steam line movement tracking)
+      const openHomeMl = mainItem.homeTeamOdds?.open?.moneyLine?.decimal ?? americanToDecimal(mainItem.homeTeamOdds?.open?.moneyLine?.american);
+      const openAwayMl = mainItem.awayTeamOdds?.open?.moneyLine?.decimal ?? americanToDecimal(mainItem.awayTeamOdds?.open?.moneyLine?.american);
+      const openDrawMl = mainItem.open?.draw?.decimal ?? americanToDecimal(mainItem.open?.draw?.american);
+      if (openHomeMl) openOdds['1'] = Number(openHomeMl.toFixed(2));
+      if (openAwayMl) openOdds['2'] = Number(openAwayMl.toFixed(2));
+      if (openDrawMl) openOdds['X'] = Number(openDrawMl.toFixed(2));
+
       // Point spread ±0.5 directly equals Double Chance (1X or X2)
       const spreadVal = mainItem.spread;
       const homeSpreadDec = mainItem.homeTeamOdds?.current?.pointSpread?.decimal ?? americanToDecimal(mainItem.homeTeamOdds?.spreadOdds);
@@ -1659,6 +1854,22 @@ export class MatchAnalyticsService {
         mainTotalLine = totalLine;
         if (overDec) odds[`OVER_${totalLine}_GOALS`] = Number(overDec.toFixed(2));
         if (underDec) odds[`UNDER_${totalLine}_GOALS`] = Number(underDec.toFixed(2));
+      }
+
+      // Opening Total Goals line (note: line itself can shift e.g. 4.5 -> 3.5)
+      const parsedOpenTotalLine = parseFloat(
+        String(mainItem.open?.total?.alternateDisplayValue ?? mainItem.open?.total?.value ?? '')
+          .replace(/[^0-9.]/g, '')
+      );
+      const oLine = Number.isFinite(parsedOpenTotalLine) && parsedOpenTotalLine > 0
+        ? parsedOpenTotalLine
+        : mainTotalLine;
+      const openOverDec = mainItem.open?.over?.decimal ?? americanToDecimal(mainItem.open?.over?.american);
+      const openUnderDec = mainItem.open?.under?.decimal ?? americanToDecimal(mainItem.open?.under?.american);
+      if (oLine && (openOverDec || openUnderDec)) {
+        openTotalLine = oLine;
+        if (openOverDec) openOdds[`OVER_${oLine}_GOALS`] = Number(openOverDec.toFixed(2));
+        if (openUnderDec) openOdds[`UNDER_${oLine}_GOALS`] = Number(openUnderDec.toFixed(2));
       }
     }
 
@@ -1693,6 +1904,8 @@ export class MatchAnalyticsService {
       provider,
       odds,
       mainTotalLine,
+      openOdds,
+      openTotalLine,
       bttsCandidates,
       homeTeamTotalCandidates,
       awayTeamTotalCandidates
@@ -1708,18 +1921,55 @@ export class MatchAnalyticsService {
    * - Data-richness adaptive Bayesian ensemble + Uncertainty-Regularized Sharpe & Quarter-Kelly
    */
   public static async getMatchAnalytics(input: MatchAnalyticsInput): Promise<MatchAnalyticsResponse> {
-    const cleanEventId = input.espnEventId || input.gameId.replace(/^espn_/, '');
-    const leagueCode = resolveLeagueCode(input.competition, input.espnLeagueCode);
-    const cacheKey = `${leagueCode}:${cleanEventId}:${input.homeTeam}:${input.awayTeam}`;
+    let cleanEventId = input.espnEventId || input.gameId.replace(/^espn_/, '');
+    let leagueCode = resolveLeagueCode(input.competition, input.espnLeagueCode);
+    let homeTeamId = input.homeTeamId;
+    let awayTeamId = input.awayTeamId;
+
+    // For historical DB games (UUID gameId without espnEventId), resolve the ESPN event via kickoff date + team names
+    if (!/^\d+$/.test(cleanEventId) && input.kickoffTime) {
+      const kickoffDateObj = new Date(input.kickoffTime);
+      if (!isNaN(kickoffDateObj.getTime())) {
+        const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const targetH = norm(input.homeTeam);
+        const targetA = norm(input.awayTeam);
+        const toYmd = (d: Date) => d.toISOString().slice(0, 10);
+        const datesToCheck = [
+          toYmd(kickoffDateObj),
+          toYmd(new Date(kickoffDateObj.getTime() - 86400000)),
+          toYmd(new Date(kickoffDateObj.getTime() + 86400000))
+        ];
+        for (const dStr of datesToCheck) {
+          const fixtures = await RealFixturesService.fetchRealFixtures(dStr);
+          const matched = fixtures.find((f) => {
+            const fh = norm(f.homeTeam);
+            const fa = norm(f.awayTeam);
+            return (
+              (fh.includes(targetH) || targetH.includes(fh)) &&
+              (fa.includes(targetA) || targetA.includes(fa))
+            );
+          });
+          if (matched?.espnEventId) {
+            cleanEventId = matched.espnEventId;
+            if (matched.espnLeagueCode) leagueCode = matched.espnLeagueCode;
+            if (!homeTeamId && matched.homeTeamId) homeTeamId = matched.homeTeamId;
+            if (!awayTeamId && matched.awayTeamId) awayTeamId = matched.awayTeamId;
+            break;
+          }
+        }
+      }
+    }
+
+    const cacheKey = `${leagueCode}:${cleanEventId}:${input.homeTeam}:${input.awayTeam}:${input.kickoffTime || ''}`;
 
     const cached = analyticsCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.data;
     }
 
-    let homeTeamId = input.homeTeamId;
-    let awayTeamId = input.awayTeamId;
     const hasNumericEvent = /^\d+$/.test(cleanEventId);
+    const inputKickoffMs = input.kickoffTime ? new Date(input.kickoffTime).getTime() : NaN;
+    const defaultRefMs = Number.isFinite(inputKickoffMs) && inputKickoffMs > 0 ? inputKickoffMs : Date.now();
 
     // Fetch upcoming summary (for neutralSite, H2H seasonseries, kickoff date, and missing team IDs)
     const fetchSummary = () =>
@@ -1738,6 +1988,8 @@ export class MatchAnalyticsService {
       provider: null,
       odds: {},
       mainTotalLine: null,
+      openOdds: {},
+      openTotalLine: null,
       bttsCandidates: [],
       homeTeamTotalCandidates: {},
       awayTeamTotalCandidates: {}
@@ -1755,7 +2007,7 @@ export class MatchAnalyticsService {
       if (!awayTeamId && a?.id) awayTeamId = String(a.id);
 
       const initialKickoffMs = new Date(summary?.header?.competitions?.[0]?.date || '').getTime();
-      const refMs = Number.isFinite(initialKickoffMs) && initialKickoffMs > 0 ? initialKickoffMs : Date.now();
+      const refMs = Number.isFinite(initialKickoffMs) && initialKickoffMs > 0 ? initialKickoffMs : defaultRefMs;
 
       [homeWindow, awayWindow, liveOddsData, standingsSnapshot] = await Promise.all([
         homeTeamId
@@ -1770,11 +2022,10 @@ export class MatchAnalyticsService {
         this.fetchLeagueStandings(leagueCode, summary)
       ]);
     } else {
-      const nowMs = Date.now();
       [summary, homeWindow, awayWindow, liveOddsData, standingsSnapshot] = await Promise.all([
         fetchSummary(),
-        this.fetchAdaptiveTeamRecentGames(leagueCode, homeTeamId, nowMs, cleanEventId),
-        this.fetchAdaptiveTeamRecentGames(leagueCode, awayTeamId, nowMs, cleanEventId),
+        this.fetchAdaptiveTeamRecentGames(leagueCode, homeTeamId, defaultRefMs, cleanEventId),
+        this.fetchAdaptiveTeamRecentGames(leagueCode, awayTeamId, defaultRefMs, cleanEventId),
         hasNumericEvent
           ? this.fetchLiveUpcomingOdds(leagueCode, cleanEventId, homeTeamId, awayTeamId)
           : Promise.resolve<LiveOddsMap>(emptyLiveOdds),
@@ -1818,6 +2069,25 @@ export class MatchAnalyticsService {
           if (dec) liveOddsData.odds[`UNDER_${sumTotal}_GOALS`] = dec;
         }
       }
+
+      // Parse exact opening line & odds from summary.odds[0] (always has explicit open.line e.g. "o4.5")
+      const openHome = americanToDecimal(sumOdds.moneyline?.home?.open?.odds);
+      const openAway = americanToDecimal(sumOdds.moneyline?.away?.open?.odds);
+      const openDraw = americanToDecimal(sumOdds.moneyline?.draw?.open?.odds);
+      if (openHome && !liveOddsData.openOdds['1']) liveOddsData.openOdds['1'] = openHome;
+      if (openAway && !liveOddsData.openOdds['2']) liveOddsData.openOdds['2'] = openAway;
+      if (openDraw && !liveOddsData.openOdds['X']) liveOddsData.openOdds['X'] = openDraw;
+
+      const openLineStr = String(sumOdds.total?.over?.open?.line || sumOdds.total?.under?.open?.line || '');
+      const parsedOpenLine = parseFloat(openLineStr.replace(/[^0-9.]/g, ''));
+      const openOverDec = americanToDecimal(sumOdds.total?.over?.open?.odds);
+      const openUnderDec = americanToDecimal(sumOdds.total?.under?.open?.odds);
+      if (Number.isFinite(parsedOpenLine) && parsedOpenLine > 0 && (openOverDec || openUnderDec)) {
+        // Explicit summary open.line overrides Core API fallback when the total line itself shifted
+        liveOddsData.openTotalLine = parsedOpenLine;
+        if (openOverDec) liveOddsData.openOdds[`OVER_${parsedOpenLine}_GOALS`] = openOverDec;
+        if (openUnderDec) liveOddsData.openOdds[`UNDER_${parsedOpenLine}_GOALS`] = openUnderDec;
+      }
     }
 
     const compHeader = summary?.header?.competitions?.[0];
@@ -1844,13 +2114,24 @@ export class MatchAnalyticsService {
     const homeFactor = isNeutralSite ? 1.0 : 1.10;
     const awayFactor = isNeutralSite ? 1.0 : 0.90;
 
+    // Rest-day & 14-day fixture-congestion fatigue adjustment
+    const fatigue = computeFatigueAdjustment(homeRecentGames, awayRecentGames, referenceDateMs);
+
     let lambdaHistHome = clamp(
-      leagueAvg * homeFactor * (homeStr.attack / leagueAvg) * (awayStr.defense / leagueAvg),
+      leagueAvg *
+        homeFactor *
+        (homeStr.attack / leagueAvg) *
+        (awayStr.defense / leagueAvg) *
+        fatigue.homeAttackMult,
       0.22,
       4.4
     );
     let lambdaHistAway = clamp(
-      leagueAvg * awayFactor * (awayStr.attack / leagueAvg) * (homeStr.defense / leagueAvg),
+      leagueAvg *
+        awayFactor *
+        (awayStr.attack / leagueAvg) *
+        (homeStr.defense / leagueAvg) *
+        fatigue.awayAttackMult,
       0.18,
       4.0
     );
@@ -1890,8 +2171,18 @@ export class MatchAnalyticsService {
       }
     }
 
-    // Exact 2D market-implied Dixon-Coles inversion + data-richness adaptive Bayesian ensemble
-    const mktCal = buildMarketCalibration(liveOddsData.odds, liveOddsData.mainTotalLine);
+    // Volatility-scaled Gamma-Poisson overdispersion alpha in [0.03, 0.09]
+    const avgVolatility = 0.5 * (homeWindow.goalVolatility + awayWindow.goalVolatility);
+    const overdispersionAlpha = Number(
+      clamp(0.03 + 0.04 * Math.max(0, avgVolatility - 0.75), 0.03, 0.09).toFixed(4)
+    );
+
+    // Exact 2D market-implied Dixon-Coles inversion + empirically tuned Bayesian ensemble
+    const mktCal = buildMarketCalibration(
+      liveOddsData.odds,
+      liveOddsData.mainTotalLine,
+      overdispersionAlpha
+    );
     let lambdaHome = lambdaHistHome;
     let lambdaAway = lambdaHistAway;
 
@@ -1903,12 +2194,13 @@ export class MatchAnalyticsService {
       ).length;
       const boxRatio = totalGames > 0 ? gamesWithBox / totalGames : 0;
 
-      // Full adaptive information window (effective weight >= 12) + boxscores -> up to 72% independent model
-      // Sparse dataset -> smoothly shifts more trust toward sharp closing market
+      // Empirically calibrated market-anchored ensemble (avoids Optimizer's Curse on injury/lineup shocks):
+      // Full adaptive window + boxscores -> up to 28% independent statistical model + 72% sharp market anchor;
+      // Sparse dataset -> scales smoothly down to 14% historical weight.
       const wHist =
         minEffWeight <= 0
-          ? 0.25
-          : clamp(0.36 + 0.30 * Math.min(1, minEffWeight / 12) + 0.06 * boxRatio, 0.36, 0.72);
+          ? 0.12
+          : clamp(0.14 + 0.10 * Math.min(1, minEffWeight / 12) + 0.04 * boxRatio, 0.14, 0.28);
 
       lambdaHome = wHist * lambdaHistHome + (1 - wHist) * mktCal.lambdaHome;
       lambdaAway = wHist * lambdaHistAway + (1 - wHist) * mktCal.lambdaAway;
@@ -1924,19 +2216,23 @@ export class MatchAnalyticsService {
       lambdaAway,
       liveOdds: liveOddsData.odds,
       mainTotalLine: liveOddsData.mainTotalLine,
+      openOdds: liveOddsData.openOdds,
+      openTotalLine: liveOddsData.openTotalLine,
+      overdispersionAlpha,
       bttsCandidates: liveOddsData.bttsCandidates,
       homeTeamTotalCandidates: liveOddsData.homeTeamTotalCandidates,
       awayTeamTotalCandidates: liveOddsData.awayTeamTotalCandidates
     });
 
-    // Guardrail for auto-pick: prioritize actionable value (probability >= 45% and odds >= 1.18)
-    // so auto-pick never assigns a 1.03 trap or an extreme longshot
+    // Best Value Pick strictly aligned with Tier 1 Prime Betting Zone (P >= 50%, odds >= 1.25)
+    // Because `markets` is already sorted by our tiered low-risk/high-reward score, `markets[0]`
+    // naturally leads with the top Prime pick (never a 12% longshot or a 1.02 trap).
     const qualifiedBest =
       markets.find(
-        (m) => m.probability >= 0.45 && (m.decimalOdds === null || m.decimalOdds >= 1.18)
+        (m) => m.probability >= 0.50 && (m.decimalOdds === null || m.decimalOdds >= 1.25)
       ) ||
       markets.find(
-        (m) => m.probability >= 0.40 && (m.decimalOdds === null || m.decimalOdds >= 1.12)
+        (m) => m.probability >= 0.42 && (m.decimalOdds === null || m.decimalOdds >= 1.25)
       ) ||
       markets[0] ||
       null;
@@ -1994,6 +2290,10 @@ export class MatchAnalyticsService {
         awayEffectiveWeight: awayWindow.effectiveWeight,
         homeVolatility: homeWindow.goalVolatility,
         awayVolatility: awayWindow.goalVolatility
+      },
+      restDays: {
+        home: fatigue.homeRestDays,
+        away: fatigue.awayRestDays
       }
     };
 

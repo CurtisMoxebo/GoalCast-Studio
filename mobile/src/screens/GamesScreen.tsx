@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,9 @@ import {
   RefreshControl,
   ScrollView,
   BackHandler,
-  Modal
+  Modal,
+  Animated,
+  Easing
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../constants/theme';
@@ -255,8 +257,34 @@ export const GamesScreen: React.FC<{
   // Betting options from backend
   const [bettingOptions, setBettingOptions] = useState<BettingOption[]>([]);
 
-  // Active game for modal picker
+  // Active game for full-page market picker (with slide-up/slide-down transition)
   const [activeGameForPicker, setActiveGameForPicker] = useState<UpcomingGame | null>(null);
+  const pickerSlideAnim = useRef(new Animated.Value(0)).current;
+
+  const openGamePicker = (game: UpcomingGame) => {
+    triggerHaptic();
+    pickerSlideAnim.setValue(0);
+    setActiveGameForPicker(game);
+    Animated.timing(pickerSlideAnim, {
+      toValue: 1,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true
+    }).start();
+  };
+
+  const closeGamePicker = () => {
+    Animated.timing(pickerSlideAnim, {
+      toValue: 0,
+      duration: 220,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true
+    }).start(({ finished }) => {
+      if (finished) {
+        setActiveGameForPicker(null);
+      }
+    });
+  };
 
   // Filter games based on today's not-yet-started kickoff rule, predictions filter, and search query
   const filteredGames = useMemo(() => {
@@ -325,7 +353,11 @@ export const GamesScreen: React.FC<{
         return false;
       }
       if (activeGameForPicker) {
-        setActiveGameForPicker(null);
+        if (isCorrectScoreMode) {
+          setActiveGameForPicker(null);
+        } else {
+          closeGamePicker();
+        }
         return true;
       }
       if (isSelectionMode) {
@@ -862,7 +894,6 @@ export const GamesScreen: React.FC<{
 
     return (
       <View style={styles.screen}>
-        <StudioHeader online={!fetchError} />
         <ScrollView
           style={styles.screen}
           contentContainerStyle={styles.hubContainer}
@@ -1047,18 +1078,33 @@ export const GamesScreen: React.FC<{
 
   if (!isCorrectScoreMode && activeGameForPicker !== null) {
     return (
-      <View style={styles.screen}>
+      <Animated.View
+        style={[
+          styles.screen,
+          {
+            opacity: pickerSlideAnim,
+            transform: [
+              {
+                translateY: pickerSlideAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [120, 0]
+                })
+              }
+            ]
+          }
+        ]}
+      >
         <PredictionPickerModal
           visible={true}
           game={activeGameForPicker}
           currentSelections={gameSelections[activeGameForPicker.id] || []}
           currentReason={gameReasons[activeGameForPicker.id] || ''}
           availableOptions={bettingOptions}
-          onClose={() => setActiveGameForPicker(null)}
+          onClose={closeGamePicker}
           onConfirm={handleConfirmModalSelections}
           onReasonChange={handleModalReasonChange}
         />
-      </View>
+      </Animated.View>
     );
   }
 
@@ -1351,7 +1397,13 @@ export const GamesScreen: React.FC<{
               selectionModeEnabled={isSimulationMode ? false : isSelectionMode}
               onToggleSelectForAi={isSimulationMode ? () => {} : handleToggleSelectForAi}
               onLongPressGame={isSimulationMode ? () => {} : handleLongPressGame}
-              onOpenPicker={isSimulationMode ? handleSimulateGame : setActiveGameForPicker}
+              onOpenPicker={
+                isSimulationMode
+                  ? handleSimulateGame
+                  : isCorrectScoreMode
+                  ? setActiveGameForPicker
+                  : openGamePicker
+              }
               onRemoveSelection={isSimulationMode ? () => {} : handleRemoveSelection}
             />
           )}
