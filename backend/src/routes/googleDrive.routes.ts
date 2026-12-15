@@ -84,9 +84,38 @@ router.get('/auth-url', (req: Request, res: Response): void => {
     }
     const redirectUri = getRedirectUri(req);
     const authUrl = googleDriveService.buildAuthUrl(redirectUri, state);
-    res.json({ success: true, authUrl, redirectUri });
+    const creds = googleDriveService.getOAuthCredentials();
+    res.json({
+      success: true,
+      configured: true,
+      authUrl,
+      redirectUri,
+      webClientId: creds?.clientId || null
+    });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Failed to build Google Drive auth URL' });
+  }
+});
+
+/**
+ * POST /api/google-drive/exchange-code
+ * Exchanges a native Android/iOS Google Sign-In serverAuthCode for a Drive refresh token.
+ */
+router.post('/exchange-code', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const serverAuthCode = String(req.body?.serverAuthCode || '').trim();
+    if (!serverAuthCode) {
+      res.status(400).json({ error: 'serverAuthCode is required.' });
+      return;
+    }
+    const result = await googleDriveService.exchangeServerAuthCode(serverAuthCode);
+    res.json({
+      success: true,
+      refreshToken: result.refreshToken,
+      email: result.email
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to exchange Google Sign-In code' });
   }
 });
 

@@ -116,6 +116,56 @@ class GoogleDriveService {
     return { email };
   }
 
+  /**
+   * Exchanges a native Android/iOS Google Sign-In serverAuthCode (no redirect_uri)
+   * for a long-lived refresh token + user email.
+   */
+  public async exchangeServerAuthCode(
+    serverAuthCode: string
+  ): Promise<{ refreshToken: string; email: string | null }> {
+    const creds = this.getOAuthCredentials();
+    if (!creds) {
+      throw new Error('Google OAuth credentials are not configured on the backend.');
+    }
+
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code: serverAuthCode,
+        client_id: creds.clientId,
+        client_secret: creds.clientSecret,
+        redirect_uri: '',
+        grant_type: 'authorization_code'
+      }).toString()
+    });
+
+    const tokenData: any = await tokenRes.json();
+    if (!tokenRes.ok || !tokenData.access_token) {
+      throw new Error(tokenData.error_description || tokenData.error || 'Failed to exchange Google serverAuthCode');
+    }
+
+    const refreshToken = String(tokenData.refresh_token || '');
+    if (!refreshToken) {
+      throw new Error('Google did not return a refresh token. Please sign out and try again.');
+    }
+
+    let email: string | null = null;
+    try {
+      const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` }
+      });
+      if (userRes.ok) {
+        const userInfo: any = await userRes.json();
+        email = userInfo.email || null;
+      }
+    } catch {
+      // optional email lookup
+    }
+
+    return { refreshToken, email };
+  }
+
   public consumePendingAuth(state: string): { refreshToken: string; email: string | null } | null {
     const entry = this.pendingAuth.get(state);
     if (!entry) return null;

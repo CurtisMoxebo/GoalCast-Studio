@@ -741,7 +741,13 @@ export class MobileApiService {
     return this.baseUrl;
   }
 
-  async getGoogleDriveAuthUrl(state: string): Promise<{ configured: boolean; authUrl?: string; redirectUri?: string; error?: string }> {
+  async getGoogleDriveAuthUrl(state: string): Promise<{
+    configured: boolean;
+    authUrl?: string;
+    redirectUri?: string;
+    webClientId?: string | null;
+    error?: string;
+  }> {
     const oauthBase = this.getGoogleDriveOAuthBaseUrl();
     const res = await fetch(`${oauthBase}/api/google-drive/auth-url?state=${encodeURIComponent(state)}`);
     const data = await res.json().catch(() => ({}));
@@ -751,7 +757,26 @@ export class MobileApiService {
     return {
       configured: Boolean(data.configured ?? data.success ?? data.authUrl),
       authUrl: data.authUrl,
-      redirectUri: data.redirectUri
+      redirectUri: data.redirectUri,
+      webClientId: data.webClientId || null
+    };
+  }
+
+  async exchangeGoogleDriveCode(
+    serverAuthCode: string
+  ): Promise<{ refreshToken: string; email: string | null }> {
+    const res = await fetch(`${this.baseUrl}/api/google-drive/exchange-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverAuthCode })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.refreshToken) {
+      throw new Error(data.error || 'Failed to exchange Google Sign-In code');
+    }
+    return {
+      refreshToken: data.refreshToken,
+      email: data.email ?? null
     };
   }
 

@@ -142,7 +142,50 @@ export const SettingsScreen: React.FC = () => {
         return null;
       }
 
-      // Open Google OAuth consent screen in browser
+      // 1. Prefer native Android/iOS Google account-picker modal when native module is available (EAS / Dev Build)
+      if (auth.webClientId) {
+        try {
+          const googleSignInMod = await import('@react-native-google-signin/google-signin');
+          const { GoogleSignin } = googleSignInMod;
+          if (GoogleSignin && typeof GoogleSignin.configure === 'function') {
+            GoogleSignin.configure({
+              webClientId: auth.webClientId,
+              offlineAccess: true,
+              forceCodeForRefreshToken: true,
+              scopes: ['https://www.googleapis.com/auth/drive.file']
+            });
+            await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+            // Sign out first so the native Google account-picker modal always appears
+            await GoogleSignin.signOut().catch(() => {});
+            const response: any = await GoogleSignin.signIn();
+            if (response?.type === 'cancelled') {
+              return null;
+            }
+            const serverAuthCode: string | undefined =
+              response?.data?.serverAuthCode || response?.serverAuthCode;
+            const userEmail: string | null =
+              response?.data?.user?.email || response?.user?.email || null;
+
+            if (serverAuthCode) {
+              const exchanged = await mobileApi.exchangeGoogleDriveCode(serverAuthCode);
+              return {
+                refreshToken: exchanged.refreshToken,
+                email: exchanged.email || userEmail
+              };
+            }
+          }
+        } catch (nativeErr: any) {
+          const code = String(nativeErr?.code || '');
+          // User explicitly cancelled the native modal
+          if (code === 'SIGN_IN_CANCELLED' || code === '12501') {
+            return null;
+          }
+          // Fall back to browser OAuth when running in Expo Go or when native Play Services sign-in isn't linked yet
+          console.warn('[Settings] Native Google Sign-In unavailable, falling back to browser OAuth:', nativeErr?.message || nativeErr);
+        }
+      }
+
+      // 2. Fallback: Open Google OAuth consent screen in browser
       await WebBrowser.openBrowserAsync(auth.authUrl);
 
       // Poll backend for the completed OAuth callback token (up to ~10 seconds after returning)
