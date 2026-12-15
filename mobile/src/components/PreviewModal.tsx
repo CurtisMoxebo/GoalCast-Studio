@@ -349,6 +349,32 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     };
   }, [visible, jobId]);
 
+  const cleanupCurrentPreviewVideo = async () => {
+    try {
+      if (cloudSettingsStore.isCloudOnlyEnabled()) {
+        const token = cloudSettingsStore.getRefreshToken()!;
+        const driveEnv = cloudSettingsStore.getDriveEnv();
+        const idsToClean = Array.from(new Set([groupId, jobId].filter(Boolean) as string[]));
+        await Promise.all(
+          idsToClean.map((id) =>
+            mobileApi.deleteGoogleDriveVideoForGroup(token, id, driveEnv).catch(() => {})
+          )
+        );
+      }
+      if (groupId) {
+        await deviceStorage.deleteVideoForGroup(groupId).catch(() => {});
+      }
+      if (jobId && jobId !== groupId) {
+        await deviceStorage.deleteVideoForGroup(jobId).catch(() => {});
+      }
+      if (localVideoUri && localVideoUri.startsWith('file://')) {
+        await deviceStorage.deleteVideoFromDevice(localVideoUri).catch(() => {});
+      }
+    } catch (e) {
+      console.warn('[PreviewModal] Error cleaning up previous video:', e);
+    }
+  };
+
   // Cancel Handler
   const handleCancelPress = () => {
     Alert.alert(
@@ -365,9 +391,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
               if (groupId && videoType !== 'RECAP' && videoType !== 'SIMULATION') {
                 await mobileApi.updatePredictionStatus(groupId, 'CANCELLED');
               }
-              if (localVideoUri) {
-                await deviceStorage.deleteVideoFromDevice(localVideoUri);
-              }
+              await cleanupCurrentPreviewVideo();
             } catch (e) {
               console.warn('Error during cancellation:', e);
             } finally {
@@ -381,7 +405,8 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   };
 
   // Modify Handler
-  const handleModifyPress = () => {
+  const handleModifyPress = async () => {
+    await cleanupCurrentPreviewVideo();
     onModify();
   };
 
