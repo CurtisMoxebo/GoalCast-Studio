@@ -908,6 +908,36 @@ export class MobileApiService {
     }
     return data;
   }
+
+  async fetchLiveDayGames(
+    date?: string,
+    timezone?: string
+  ): Promise<
+    Array<
+      UpcomingGame & {
+        status: 'SCHEDULED' | 'LIVE' | 'FINISHED';
+        statusDetail: string;
+        homeScore: number | null;
+        awayScore: number | null;
+      }
+    >
+  > {
+    const params = new URLSearchParams();
+    if (date) params.append('date', date);
+    if (timezone) params.append('timezone', timezone);
+    params.append('_ts', String(Date.now()));
+    const qs = params.toString();
+    const url = `${this.baseUrl}/api/games/live-day${qs ? `?${qs}` : ''}`;
+    const res = await fetch(url, {
+      headers: { 'Cache-Control': 'no-cache' }
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Failed to load live day games (${res.status})`);
+    }
+    const data = await res.json();
+    return data.games || [];
+  }
 }
 
 export const mobileApi = new MobileApiService();

@@ -15,6 +15,7 @@ import { AmbientBackdrop, FloatingNavDock, NavDockItem } from './src/components/
 import { GamesScreen } from './src/screens/GamesScreen';
 import { PostScreen } from './src/screens/PostScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
+import { LiveTvScreen } from './src/screens/LiveTvScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { AppInitialLoadingScreen } from './src/components/AppInitialLoadingScreen';
 import { cloudSettingsStore } from './src/services/cloudSettingsStore';
@@ -69,7 +70,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   }
 }
 
-type Tab = 'GAMES' | 'HISTORY' | 'POST' | 'SETTINGS';
+type Tab = 'GAMES' | 'HISTORY' | 'LIVE_TV' | 'POST' | 'SETTINGS';
 
 const NAV_DOCK_ITEMS: NavDockItem<Tab>[] = [
   {
@@ -83,6 +84,12 @@ const NAV_DOCK_ITEMS: NavDockItem<Tab>[] = [
     icon: 'time-outline',
     activeIcon: 'time',
     accessibilityLabel: 'History'
+  },
+  {
+    id: 'LIVE_TV',
+    icon: 'tv-outline',
+    activeIcon: 'tv',
+    accessibilityLabel: 'Live TV'
   },
   {
     id: 'POST',
@@ -123,6 +130,12 @@ function MainApp() {
         </View>
         <View style={[styles.tabContent, currentTab !== 'HISTORY' && styles.hiddenTab]}>
           <HistoryScreen onFocusFlowChange={setIsNavDockHidden} />
+        </View>
+        <View style={[styles.tabContent, currentTab !== 'LIVE_TV' && styles.hiddenTab]}>
+          <LiveTvScreen
+            isActive={currentTab === 'LIVE_TV'}
+            onFocusFlowChange={setIsNavDockHidden}
+          />
         </View>
         <View style={[styles.tabContent, currentTab !== 'POST' && styles.hiddenTab]}>
           <PostScreen />

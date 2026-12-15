@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getAIService } from '../services/ai/aiFactory';
 import { MatchAnalyticsService } from '../services/analytics/matchAnalyticsService';
+import { SUPPORTED_LEAGUES } from '../services/fixtures/realFixturesService';
 
 const router = Router();
 
@@ -28,6 +29,221 @@ function isValidUpcomingDate(dateStr: string, timezone: string): boolean {
   const todayStr = getTodayInTimezone(timezone);
   return dateStr >= todayStr;
 }
+
+/**
+ * Formats a Date into YYYY-MM-DD in the given IANA timezone.
+ */
+function formatDateInTimezone(date: Date, timezone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(date);
+  } catch {
+    return date.toISOString().split('T')[0];
+  }
+}
+
+function shiftYmdString(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + deltaDays));
+  return dt.toISOString().split('T')[0];
+}
+
+async function fetchEspnScoreboardHeader(yyyymmdd: string, timeoutMs = 8000): Promise<any | null> {
+  const hosts = ['https://site.web.api.espn.com', 'https://site.api.espn.com'];
+  for (const host of hosts) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const url = `${host}/apis/v2/scoreboard/header?sport=soccer&dates=${yyyymmdd}&limit=500&_=${Date.now()}`;
+      const resp = await fetch(url, {
+        headers: {
+          'User-Agent': 'GoalCastStudio/1.0',
+          'Cache-Control': 'no-cache'
+        },
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (resp.ok) {
+        const text = await resp.text();
+        if (text.trim().startsWith('{')) {
+          return JSON.parse(text);
+        }
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+/**
+ * GET /api/games/live-day?date=YYYY-MM-DD&timezone=America/New_York
+ * Returns ALL football games for the requested date in the user's timezone
+ * (upcoming, live, and finished), including team logos, live/final scores,
+ * and match clock/status for the Live TV Football tab.
+ */
+router.get('/live-day', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const timezone = (req.query.timezone as string) || 'UTC';
+    const targetDate = ((req.query.date as string) || '').trim() || getTodayInTimezone(timezone);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      res.status(400).json({ error: 'Invalid date format. Expected YYYY-MM-DD.' });
+      return;
+    }
+
+    // ESPN buckets dates by US Eastern time; querying targetDate plus adjacent days in parallel
+    // guarantees zero missing late-night or early-morning fixtures in any global timezone.
+    const datesToQuery = [
+      targetDate.replace(/-/g, ''),
+      shiftYmdString(targetDate, -1).replace(/-/g, ''),
+      shiftYmdString(targetDate, 1).replace(/-/g, '')
+    ];
+
+    const payloads = await Promise.all(datesToQuery.map((d) => fetchEspnScoreboardHeader(d)));
+    const validPayloads = payloads.filter(Boolean);
+    if (validPayloads.length === 0) {
+      throw new Error('Could not load fixtures from ESPN');
+    }
+
+    const leaguePriority = new Map<string, number>();
+    SUPPORTED_LEAGUES.forEach((l) => leaguePriority.set(l.code, l.priority));
+
+    type LiveDayGameItem = {
+      id: string;
+      homeTeam: string;
+      awayTeam: string;
+      homeTeamLogo: string;
+      awayTeamLogo: string;
+      competition: string;
+      competitionLogo: string;
+      kickoffTime: string;
+      status: 'SCHEDULED' | 'LIVE' | 'FINISHED';
+      statusDetail: string;
+      homeScore: number | null;
+      awayScore: number | null;
+      espnEventId?: string;
+      espnLeagueCode?: string;
+      _priority: number;
+    };
+
+    const games: LiveDayGameItem[] = [];
+    const seen = new Set<string>();
+
+    const parseScore = (val: any): number | null => {
+      if (val === undefined || val === null || val === '') return null;
+      const n = Number(val);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    for (const payload of validPayloads) {
+      const sports = Array.isArray(payload.sports) ? payload.sports : [];
+      for (const sport of sports) {
+        const leagues = Array.isArray(sport.leagues) ? sport.leagues : [];
+        for (const league of leagues) {
+          const competition = String(league.name || league.shortName || 'Football');
+          const espnLeagueCode = String(league.slug || league.abbreviation || '');
+          const competitionLogo = league.id
+            ? `https://a.espncdn.com/i/leaguelogos/soccer/500/${league.id}.png`
+            : '';
+          const priority = leaguePriority.get(espnLeagueCode) ?? 50;
+          const events = Array.isArray(league.events) ? league.events : [];
+
+          for (const ev of events) {
+            const id = String(ev.id || '');
+            if (!id || seen.has(id)) continue;
+
+            const kickoffIso = String(ev.date || '');
+            if (kickoffIso) {
+              const kickoffDt = new Date(kickoffIso);
+              if (!isNaN(kickoffDt.getTime())) {
+                const localYmd = formatDateInTimezone(kickoffDt, timezone);
+                if (localYmd !== targetDate) continue;
+              }
+            }
+
+            const competitors = Array.isArray(ev.competitors) ? ev.competitors : [];
+            const home = competitors.find((c: any) => c.homeAway === 'home') || competitors[0];
+            const away = competitors.find((c: any) => c.homeAway === 'away') || competitors[1];
+            if (!home || !away) continue;
+
+            const homeTeam = String(home.displayName || home.name || '').trim();
+            const awayTeam = String(away.displayName || away.name || '').trim();
+            if (!homeTeam || !awayTeam) continue;
+
+            const rawState = String(
+              ev.fullStatus?.type?.state || ev.status || 'pre'
+            ).toLowerCase();
+            const completed = Boolean(ev.fullStatus?.type?.completed);
+            const status: 'SCHEDULED' | 'LIVE' | 'FINISHED' =
+              rawState === 'in'
+                ? 'LIVE'
+                : rawState === 'post' || completed
+                  ? 'FINISHED'
+                  : 'SCHEDULED';
+
+            const statusDetail = String(
+              ev.fullStatus?.type?.shortDetail ||
+                ev.fullStatus?.displayClock ||
+                ev.summary ||
+                (status === 'LIVE' ? 'LIVE' : status === 'FINISHED' ? 'FT' : '')
+            ).trim();
+
+            seen.add(id);
+            games.push({
+              id: `espn_${id}`,
+              homeTeam,
+              awayTeam,
+              homeTeamLogo: String(home.logo || ''),
+              awayTeamLogo: String(away.logo || ''),
+              competition,
+              competitionLogo,
+              kickoffTime: kickoffIso || `${targetDate}T12:00:00Z`,
+              status,
+              statusDetail,
+              homeScore: status === 'SCHEDULED' ? null : parseScore(home.score),
+              awayScore: status === 'SCHEDULED' ? null : parseScore(away.score),
+              espnEventId: id,
+              espnLeagueCode,
+              _priority: priority
+            });
+          }
+        }
+      }
+    }
+
+    // Sort: LIVE first, then major leagues by priority, then kickoff time
+    const orderRank = { LIVE: 0, SCHEDULED: 1, FINISHED: 2 };
+    games.sort((a, b) => {
+      if (orderRank[a.status] !== orderRank[b.status]) {
+        return orderRank[a.status] - orderRank[b.status];
+      }
+      if (a._priority !== b._priority) {
+        return a._priority - b._priority;
+      }
+      return new Date(a.kickoffTime).getTime() - new Date(b.kickoffTime).getTime();
+    });
+
+    const cleanGames = games.map(({ _priority, ...rest }) => rest);
+
+    res.json({
+      success: true,
+      targetDate,
+      timezone,
+      count: cleanGames.length,
+      games: cleanGames
+    });
+  } catch (error: any) {
+    console.error('[GamesRoute] Error fetching live-day games:', error);
+    res.status(500).json({
+      error: 'Failed to fetch games for the requested date.',
+      details: error?.message || 'Internal error'
+    });
+  }
+});
 
 /**
  * GET /api/games?date=YYYY-MM-DD&timezone=America/New_York

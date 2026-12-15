@@ -16,6 +16,11 @@
     "ios": {
       "supportsTablet": true,
       "backgroundColor": "#121415",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      },
       "splash": {
         "image": "./assets/splash-icon.png",
         "resizeMode": "contain",
@@ -64,7 +69,10 @@
         {
           "photosPermission": "Allow GoalCast Studio to save prediction videos and images to your gallery.",
           "savePhotosPermission": "Allow GoalCast Studio to save prediction videos and images to your gallery.",
-          "granularPermissions": ["photo", "video"]
+          "granularPermissions": [
+            "photo",
+            "video"
+          ]
         }
       ],
       "expo-asset",
@@ -72,7 +80,15 @@
       "expo-video",
       "expo-web-browser",
       "expo-notifications",
-      "@react-native-google-signin/google-signin"
+      "@react-native-google-signin/google-signin",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
     ],
     "extra": {
       "eas": {
