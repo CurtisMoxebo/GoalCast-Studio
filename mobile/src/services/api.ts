@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '../constants/config';
+import { API_BASE_URL, PROD_API_HOST } from '../constants/config';
 import {
   UpcomingGame,
   BettingCategory,
@@ -732,21 +732,32 @@ export class MobileApiService {
   // PER-USER GOOGLE DRIVE CLOUD-ONLY STORAGE
   // =========================================================================
 
+  private getGoogleDriveOAuthBaseUrl(): string {
+    // Google OAuth requires https:// for sensitive scopes; when running against a local http:// dev server,
+    // use the production HTTPS callback to obtain the user's refresh token, then use the dev server for all Drive operations.
+    if (this.baseUrl.startsWith('http://')) {
+      return PROD_API_HOST;
+    }
+    return this.baseUrl;
+  }
+
   async getGoogleDriveAuthUrl(state: string): Promise<{ configured: boolean; authUrl?: string; redirectUri?: string; error?: string }> {
-    const res = await fetch(`${this.baseUrl}/api/google-drive/auth-url?state=${encodeURIComponent(state)}`);
+    const oauthBase = this.getGoogleDriveOAuthBaseUrl();
+    const res = await fetch(`${oauthBase}/api/google-drive/auth-url?state=${encodeURIComponent(state)}`);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return { configured: false, error: data.error || 'Google Drive OAuth is not configured on backend.' };
     }
     return {
-      configured: Boolean(data.configured),
+      configured: Boolean(data.configured ?? data.success ?? data.authUrl),
       authUrl: data.authUrl,
       redirectUri: data.redirectUri
     };
   }
 
   async pollGoogleDriveAuth(state: string): Promise<{ ready: boolean; refreshToken?: string; email?: string | null }> {
-    const res = await fetch(`${this.baseUrl}/api/google-drive/poll?state=${encodeURIComponent(state)}`);
+    const oauthBase = this.getGoogleDriveOAuthBaseUrl();
+    const res = await fetch(`${oauthBase}/api/google-drive/poll?state=${encodeURIComponent(state)}`);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return { ready: false };
     return {

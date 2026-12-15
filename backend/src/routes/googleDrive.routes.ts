@@ -14,8 +14,14 @@ function getRedirectUri(req: Request): string {
   if (process.env.GOOGLE_DRIVE_REDIRECT_URI?.trim()) {
     return process.env.GOOGLE_DRIVE_REDIRECT_URI.trim();
   }
-  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-  const host = req.headers['x-forwarded-host'] || req.get('host');
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  let host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+  // Google OAuth blocks raw private IPv4 redirect URIs (e.g. 192.168.x.x).
+  // Rewriting to <ip>.nip.io gives a valid public DNS hostname that resolves right back to the local IP.
+  const privateIpMatch = host.match(/^((?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+)(:\d+)?$/);
+  if (privateIpMatch) {
+    host = `${privateIpMatch[1]}.nip.io${privateIpMatch[2] || ''}`;
+  }
   return `${proto}://${host}/api/google-drive/callback`;
 }
 
