@@ -25,6 +25,7 @@ import { StudioButton, StatusBadge, MONO_FONT } from './ui/FloodlightUI';
 import * as FileSystem from 'expo-file-system/legacy';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
+import { cloudSettingsStore } from '../services/cloudSettingsStore';
 import { sessionStore } from '../services/sessionStore';
 import { saveMediaToDevice } from '../services/mediaDownload';
 import { computeVideoPipelineStages } from '../utils/videoPipelineUtils';
@@ -246,25 +247,53 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           clearInterval(pollInterval);
           setProgressPercent(100);
           setIsDownloadingVideo(true);
-          setProgressMessage('Downloading video to device storage...');
 
-          // Save video directly to user's device storage under groupId and jobId
-          const downloadUrl = mobileApi.getVideoDownloadUrl(jobId);
           const primaryFilename = groupId ? `goalcast_${groupId}.mp4` : `goalcast_${jobId}.mp4`;
-          const localUri = await deviceStorage.saveVideoToDevice(downloadUrl, primaryFilename);
 
-          if (groupId && jobId && groupId !== jobId) {
+          if (cloudSettingsStore.isCloudOnlyEnabled()) {
+            const refreshToken = cloudSettingsStore.getRefreshToken()!;
+            const driveEnv = cloudSettingsStore.getDriveEnv();
+            setProgressMessage('Uploading video to your Google Drive...');
             try {
-              const jobDestination = deviceStorage.getVideoUri(`goalcast_${jobId}.mp4`);
-              await FileSystem.copyAsync({ from: localUri, to: jobDestination });
-            } catch (copyErr) {
-              console.warn('[PreviewModal] Could not copy video to jobId destination:', copyErr);
+              await mobileApi.uploadJobToGoogleDrive({
+                refreshToken,
+                jobId,
+                groupId: groupId || jobId,
+                filename: primaryFilename,
+                env: driveEnv
+              });
+              const streamUrl = mobileApi.getGoogleDriveStreamUrl(refreshToken, primaryFilename, driveEnv);
+              if (isMounted) {
+                setLocalVideoUri(streamUrl);
+                setIsRendering(false);
+              }
+            } catch (cloudErr: any) {
+              console.warn('[PreviewModal] Google Drive upload fallback to server stream:', cloudErr);
+              if (isMounted) {
+                setLocalVideoUri(mobileApi.getVideoDownloadUrl(jobId));
+                setIsRendering(false);
+              }
             }
-          }
+          } else {
+            setProgressMessage('Downloading video to device storage...');
 
-          if (isMounted) {
-            setLocalVideoUri(localUri);
-            setIsRendering(false);
+            // Save video directly to user's device storage under groupId and jobId
+            const downloadUrl = mobileApi.getVideoDownloadUrl(jobId);
+            const localUri = await deviceStorage.saveVideoToDevice(downloadUrl, primaryFilename);
+
+            if (groupId && jobId && groupId !== jobId) {
+              try {
+                const jobDestination = deviceStorage.getVideoUri(`goalcast_${jobId}.mp4`);
+                await FileSystem.copyAsync({ from: localUri, to: jobDestination });
+              } catch (copyErr) {
+                console.warn('[PreviewModal] Could not copy video to jobId destination:', copyErr);
+              }
+            }
+
+            if (isMounted) {
+              setLocalVideoUri(localUri);
+              setIsRendering(false);
+            }
           }
         } else if (job.status === 'FAILED') {
           clearInterval(pollInterval);

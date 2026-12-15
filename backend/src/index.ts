@@ -8,6 +8,8 @@ import mediaRoutes from './routes/media.routes';
 import videoRoutes from './routes/video.routes';
 import socialRoutes from './routes/social.routes';
 import directPostRoutes from './routes/directPost.routes';
+import cloudStorageRoutes from './routes/cloudStorage.routes';
+import googleDriveRoutes from './routes/googleDrive.routes';
 import { socialSchedulerService } from './services/social/socialSchedulerService';
 import { videoCleanupService } from './services/video/videoCleanupService';
 import { voicePreviewService } from './services/tts/voicePreviewService';
@@ -59,6 +61,8 @@ app.use('/api/media', mediaRoutes);
 app.use('/api/video', videoRoutes);
 app.use('/api/social', socialRoutes);
 app.use('/api/direct-post', directPostRoutes);
+app.use('/api/cloud-storage', cloudStorageRoutes);
+app.use('/api/google-drive', googleDriveRoutes);
 app.use('/', socialRoutes);
 
 // Health Check

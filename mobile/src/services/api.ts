@@ -280,6 +280,81 @@ export class MobileApiService {
     return `${this.baseUrl}/api/video/download/${jobId}`;
   }
 
+  async checkCloudStorageStatus(folderPrefix?: string): Promise<{
+    configured: boolean;
+    connected: boolean;
+    bucketName: string | null;
+    folderPrefix: string;
+    error?: string;
+  }> {
+    const q = folderPrefix ? `?folderPrefix=${encodeURIComponent(folderPrefix)}` : '';
+    const res = await fetch(`${this.baseUrl}/api/cloud-storage/status${q}`);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to check Google Cloud Storage status');
+    }
+    return {
+      configured: Boolean(data.configured),
+      connected: Boolean(data.connected),
+      bucketName: data.bucketName || null,
+      folderPrefix: data.folderPrefix || folderPrefix || 'goalcast-studio/',
+      error: data.error
+    };
+  }
+
+  async uploadJobToCloud(params: {
+    jobId?: string;
+    groupId?: string | null;
+    filename?: string;
+    folderPrefix?: string;
+  }): Promise<{ objectPath: string; filename: string; bucketName: string }> {
+    const res = await fetch(`${this.baseUrl}/api/cloud-storage/upload-job`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to upload video to Google Cloud Storage');
+    }
+    return data;
+  }
+
+  async uploadLocalFileToCloud(
+    localUri: string,
+    filename: string,
+    folderPrefix?: string
+  ): Promise<{ objectPath: string; filename: string; bucketName: string }> {
+    const params = new URLSearchParams({ filename });
+    if (folderPrefix) params.append('folderPrefix', folderPrefix);
+    const url = `${this.baseUrl}/api/cloud-storage/upload-raw?${params.toString()}`;
+
+    const fileRes = await fetch(localUri);
+    const blob = await fileRes.blob();
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'video/mp4' },
+      body: blob
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || `Failed to migrate ${filename} to Google Cloud Storage`);
+    }
+    return data;
+  }
+
+  getCloudStreamUrl(filename: string, folderPrefix?: string): string {
+    const q = folderPrefix ? `?folderPrefix=${encodeURIComponent(folderPrefix)}` : '';
+    return `${this.baseUrl}/api/cloud-storage/stream/${encodeURIComponent(filename)}${q}`;
+  }
+
+  async deleteCloudVideoForGroup(groupId: string, folderPrefix?: string): Promise<void> {
+    const q = folderPrefix ? `?folderPrefix=${encodeURIComponent(folderPrefix)}` : '';
+    await fetch(`${this.baseUrl}/api/cloud-storage/group/${encodeURIComponent(groupId)}${q}`, {
+      method: 'DELETE'
+    });
+  }
+
   getThumbnailUrl(jobId: string): string {
     return `${this.baseUrl}/api/video/thumbnail/${jobId}`;
   }
@@ -651,6 +726,150 @@ export class MobileApiService {
       throw new Error(data.error || 'Failed to compute best value predictions');
     }
     return data.predictions || [];
+  }
+
+  // =========================================================================
+  // PER-USER GOOGLE DRIVE CLOUD-ONLY STORAGE
+  // =========================================================================
+
+  async getGoogleDriveAuthUrl(state: string): Promise<{ configured: boolean; authUrl?: string; redirectUri?: string; error?: string }> {
+    const res = await fetch(`${this.baseUrl}/api/google-drive/auth-url?state=${encodeURIComponent(state)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { configured: false, error: data.error || 'Google Drive OAuth is not configured on backend.' };
+    }
+    return {
+      configured: Boolean(data.configured),
+      authUrl: data.authUrl,
+      redirectUri: data.redirectUri
+    };
+  }
+
+  async pollGoogleDriveAuth(state: string): Promise<{ ready: boolean; refreshToken?: string; email?: string | null }> {
+    const res = await fetch(`${this.baseUrl}/api/google-drive/poll?state=${encodeURIComponent(state)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ready: false };
+    return {
+      ready: Boolean(data.ready),
+      refreshToken: data.refreshToken,
+      email: data.email ?? null
+    };
+  }
+
+  async checkGoogleDriveStatus(
+    refreshToken: string | null,
+    env: 'prod' | 'dev'
+  ): Promise<{
+    configured: boolean;
+    connected: boolean;
+    folderPath: string;
+    fileCount?: number;
+    error?: string;
+  }> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (refreshToken) {
+      headers['x-gdrive-refresh-token'] = refreshToken;
+    }
+    const res = await fetch(`${this.baseUrl}/api/google-drive/status`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ env })
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      configured: Boolean(data.configured),
+      connected: Boolean(data.connected),
+      folderPath: data.folderPath || `GoalCast Studio/${env}`,
+      fileCount: typeof data.fileCount === 'number' ? data.fileCount : undefined,
+      error: data.error
+    };
+  }
+
+  async uploadJobToGoogleDrive(params: {
+    refreshToken: string;
+    jobId: string;
+    groupId: string;
+    filename?: string;
+    env: 'prod' | 'dev';
+  }): Promise<{
+    success: boolean;
+    fileId: string;
+    filename: string;
+    folderPath: string;
+    sizeBytes: number;
+  }> {
+    const res = await fetch(`${this.baseUrl}/api/google-drive/upload-job`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-gdrive-refresh-token': params.refreshToken
+      },
+      body: JSON.stringify({
+        jobId: params.jobId,
+        groupId: params.groupId,
+        filename: params.filename,
+        env: params.env
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to upload video to Google Drive');
+    }
+    return data;
+  }
+
+  async uploadLocalFileToGoogleDrive(
+    refreshToken: string,
+    localUri: string,
+    filename: string,
+    env: 'prod' | 'dev'
+  ): Promise<{
+    success: boolean;
+    fileId: string;
+    filename: string;
+    folderPath: string;
+    sizeBytes: number;
+  }> {
+    const FileSystem = await import('expo-file-system/legacy');
+    const url = `${this.baseUrl}/api/google-drive/upload-raw?filename=${encodeURIComponent(filename)}&env=${encodeURIComponent(env)}`;
+    const result = await FileSystem.uploadAsync(url, localUri, {
+      httpMethod: 'POST',
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-gdrive-refresh-token': refreshToken
+      }
+    });
+    const data = JSON.parse(result.body || '{}');
+    if (result.status < 200 || result.status >= 300 || !data.success) {
+      throw new Error(data.error || `Failed to upload ${filename} to Google Drive (HTTP ${result.status})`);
+    }
+    return data;
+  }
+
+  getGoogleDriveStreamUrl(refreshToken: string, filename: string, env: 'prod' | 'dev'): string {
+    return `${this.baseUrl}/api/google-drive/stream/${encodeURIComponent(filename)}?token=${encodeURIComponent(refreshToken)}&env=${encodeURIComponent(env)}`;
+  }
+
+  async deleteGoogleDriveVideoForGroup(
+    refreshToken: string,
+    groupId: string,
+    env: 'prod' | 'dev'
+  ): Promise<{ success: boolean; deletedCount: number }> {
+    const res = await fetch(
+      `${this.baseUrl}/api/google-drive/group/${encodeURIComponent(groupId)}?env=${encodeURIComponent(env)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          'x-gdrive-refresh-token': refreshToken
+        }
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to delete video from Google Drive');
+    }
+    return data;
   }
 }
 

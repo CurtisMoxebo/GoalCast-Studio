@@ -27,6 +27,8 @@ import { PreviewModal } from '../components/PreviewModal';
 import { MatchStatsPanel } from '../components/MatchStatsPanel';
 import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
+import { cloudSettingsStore } from '../services/cloudSettingsStore';
+import * as FileSystem from 'expo-file-system/legacy';
 import { sessionStore } from '../services/sessionStore';
 import { saveMediaToDevice } from '../services/mediaDownload';
 import { sharePredictionVideo, shareMultiplePredictionVideos } from '../services/socialShare';
@@ -355,7 +357,12 @@ export const HistoryScreen: React.FC<{
             try {
               setIsDeleting(true);
               await mobileApi.updatePredictionStatus(item.id, 'DELETED');
-              // Delete video file(s) from device storage
+              // Delete video file(s) from user's Google Drive and/or device storage
+              if (cloudSettingsStore.isCloudOnlyEnabled()) {
+                const token = cloudSettingsStore.getRefreshToken()!;
+                const driveEnv = cloudSettingsStore.getDriveEnv();
+                await mobileApi.deleteGoogleDriveVideoForGroup(token, item.id, driveEnv).catch(() => {});
+              }
               await deviceStorage.deleteVideoForGroup(item.id);
               sessionStore.removeHistoryItems(item.id);
               setHistory((prev) => prev.filter((h) => h.id !== item.id));
@@ -388,7 +395,14 @@ export const HistoryScreen: React.FC<{
             try {
               setIsDeleting(true);
               await mobileApi.updatePredictionStatus(idsToDelete, 'DELETED');
-              // Delete video file(s) from device storage
+              // Delete video file(s) from user's Google Drive and/or device storage
+              if (cloudSettingsStore.isCloudOnlyEnabled()) {
+                const token = cloudSettingsStore.getRefreshToken()!;
+                const driveEnv = cloudSettingsStore.getDriveEnv();
+                await Promise.all(
+                  idsToDelete.map((id) => mobileApi.deleteGoogleDriveVideoForGroup(token, id, driveEnv).catch(() => {}))
+                );
+              }
               await deviceStorage.deleteVideosForGroups(idsToDelete);
               sessionStore.removeHistoryItems(idsToDelete);
               setHistory((prev) => prev.filter((h) => !selectedIds.has(h.id)));
@@ -412,6 +426,15 @@ export const HistoryScreen: React.FC<{
       setDetailItem(null);
 
       const localFilename = `goalcast_${item.id}.mp4`;
+      if (cloudSettingsStore.isCloudOnlyEnabled()) {
+        const token = cloudSettingsStore.getRefreshToken()!;
+        const driveEnv = cloudSettingsStore.getDriveEnv();
+        setActiveVideoUri(
+          mobileApi.getGoogleDriveStreamUrl(token, localFilename, driveEnv)
+        );
+        return;
+      }
+
       const exists = await deviceStorage.doesVideoExist(localFilename);
 
       if (exists) {
@@ -446,12 +469,21 @@ export const HistoryScreen: React.FC<{
 
   // --- Video Share handler ---
   const handleShareVideo = async (item: HistoryItem) => {
+    let tempCacheUri: string | null = null;
     try {
       setIsSharing(true);
       let targetUri: string | null = null;
       const localFilename = `goalcast_${item.id}.mp4`;
 
-      if (await deviceStorage.doesVideoExist(localFilename)) {
+      if (cloudSettingsStore.isCloudOnlyEnabled()) {
+        const token = cloudSettingsStore.getRefreshToken()!;
+        const driveEnv = cloudSettingsStore.getDriveEnv();
+        const cloudUrl = mobileApi.getGoogleDriveStreamUrl(token, localFilename, driveEnv);
+        const cacheDir = FileSystem.cacheDirectory || '/tmp/';
+        tempCacheUri = `${cacheDir}share_${Date.now()}_${localFilename}`;
+        const dl = await FileSystem.downloadAsync(cloudUrl, tempCacheUri);
+        targetUri = dl.uri;
+      } else if (await deviceStorage.doesVideoExist(localFilename)) {
         targetUri = deviceStorage.getVideoUri(localFilename);
       } else {
         const savedFiles = await deviceStorage.listSavedVideos();
@@ -484,6 +516,9 @@ export const HistoryScreen: React.FC<{
       console.warn('[HistoryScreen] Error sharing video:', err);
       Alert.alert('Share Failed', 'Could not share the video. Please check your connection and try again.');
     } finally {
+      if (tempCacheUri) {
+        FileSystem.deleteAsync(tempCacheUri, { idempotent: true }).catch(() => {});
+      }
       setIsSharing(false);
     }
   };

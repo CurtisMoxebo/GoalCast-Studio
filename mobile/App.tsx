@@ -17,6 +17,7 @@ import { PostScreen } from './src/screens/PostScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { AppInitialLoadingScreen } from './src/components/AppInitialLoadingScreen';
+import { cloudSettingsStore } from './src/services/cloudSettingsStore';
 import * as SplashScreen from 'expo-splash-screen';
 
 // Keep the native splash screen visible while JS bundle initializes
@@ -100,6 +101,10 @@ const NAV_DOCK_ITEMS: NavDockItem<Tab>[] = [
 function MainApp() {
   const [currentTab, setCurrentTab] = useState<Tab>('GAMES');
   const [isNavDockHidden, setIsNavDockHidden] = useState(false);
+
+  React.useEffect(() => {
+    cloudSettingsStore.load().catch(() => {});
+  }, []);
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
     insets.top,

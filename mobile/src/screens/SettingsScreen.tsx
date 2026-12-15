@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -7,8 +7,10 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  Alert
+  Alert,
+  ActivityIndicator
 } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { THEME } from '../constants/theme';
 import {
   PROD_API_HOST,
@@ -17,8 +19,13 @@ import {
   DEFAULT_DESCRIPTION_TEMPLATE
 } from '../constants/config';
 import { mobileApi } from '../services/api';
+import { deviceStorage } from '../services/deviceStorage';
 import {
-  StudioHeader,
+  cloudSettingsStore,
+  getDriveEnvForApi,
+  getDriveFolderDisplay
+} from '../services/cloudSettingsStore';
+import {
   GlassCard,
   StudioButton,
   StatusBadge,
@@ -30,14 +37,217 @@ export const SettingsScreen: React.FC = () => {
   const [pingStatus, setPingStatus] = useState<'idle' | 'checking' | 'online' | 'offline'>('idle');
   const [pingLatencyMs, setPingLatencyMs] = useState<number | null>(null);
   const [pingMessage, setPingMessage] = useState<string>('');
-  const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
-  const [cloudProvider, setCloudProvider] = useState('AWS S3');
+  const [driveEnabled, setDriveEnabled] = useState(false);
+  const [driveRefreshToken, setDriveRefreshToken] = useState<string | null>(null);
+  const [driveEmail, setDriveEmail] = useState<string | null>(null);
+  const [driveStatus, setDriveStatus] = useState<'idle' | 'checking' | 'connected' | 'disconnected' | 'unconfigured'>('idle');
+  const [driveStatusMsg, setDriveStatusMsg] = useState<string>('');
+  const [isAuthenticatingDrive, setIsAuthenticatingDrive] = useState(false);
+  const [localFileCount, setLocalFileCount] = useState<number>(0);
+  const [isMigrating, setIsMigrating] = useState(false);
+  const [migrationProgress, setMigrationProgress] = useState<string>('');
   const [defaultThumbnailTime, setDefaultThumbnailTime] = useState(DEFAULT_THUMBNAIL_TIME_STR);
   const [defaultDescription, setDefaultDescription] = useState(DEFAULT_DESCRIPTION_TEMPLATE);
 
-  const handleSave = () => {
+  const refreshLocalAndDriveStatus = async (tokenOverride?: string | null, targetApiUrl?: string) => {
+    try {
+      const files = await deviceStorage.listSavedVideos();
+      setLocalFileCount(files.length);
+    } catch {
+      setLocalFileCount(0);
+    }
+
+    const tokenToUse = tokenOverride !== undefined ? tokenOverride : driveRefreshToken;
+    const env = getDriveEnvForApi(targetApiUrl || apiUrl);
+    const folderLabel = getDriveFolderDisplay(targetApiUrl || apiUrl);
+
+    setDriveStatus('checking');
+    try {
+      const st = await mobileApi.checkGoogleDriveStatus(tokenToUse, env);
+      if (!st.configured) {
+        setDriveStatus('unconfigured');
+        setDriveStatusMsg(st.error || 'Google Drive OAuth not configured on backend.');
+      } else if (st.connected) {
+        setDriveStatus('connected');
+        const countStr = typeof st.fileCount === 'number' ? ` (${st.fileCount} in Drive)` : '';
+        setDriveStatusMsg(`Folder: ${st.folderPath}${countStr}`);
+      } else {
+        setDriveStatus('disconnected');
+        setDriveStatusMsg(`Target folder: ${folderLabel} · Sign in to connect`);
+      }
+    } catch (err: any) {
+      setDriveStatus('disconnected');
+      setDriveStatusMsg(err?.message || 'Could not reach backend Google Drive endpoint');
+    }
+  };
+
+  useEffect(() => {
+    (async () => {
+      const saved = await cloudSettingsStore.load();
+      setDriveEnabled(saved.enabled);
+      setDriveRefreshToken(saved.refreshToken);
+      setDriveEmail(saved.email);
+      await refreshLocalAndDriveStatus(saved.refreshToken);
+    })();
+  }, []);
+
+  const migrateAllDeviceFilesToDrive = async (
+    refreshToken: string
+  ): Promise<{ migrated: number; failed: number }> => {
+    const files = await deviceStorage.listSavedVideos();
+    if (files.length === 0) {
+      setLocalFileCount(0);
+      return { migrated: 0, failed: 0 };
+    }
+
+    const env = getDriveEnvForApi(apiUrl);
+    setIsMigrating(true);
+    let migrated = 0;
+    let failed = 0;
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const filename = files[i];
+        setMigrationProgress(`Moving ${i + 1}/${files.length} to Google Drive: ${filename}...`);
+        try {
+          const uri = deviceStorage.getVideoUri(filename);
+          await mobileApi.uploadLocalFileToGoogleDrive(refreshToken, uri, filename, env);
+          await deviceStorage.deleteVideoFromDevice(filename);
+          migrated++;
+        } catch (err) {
+          console.warn(`[Settings] Failed migrating ${filename} to Google Drive:`, err);
+          failed++;
+        }
+      }
+    } finally {
+      setIsMigrating(false);
+      setMigrationProgress('');
+      const remaining = await deviceStorage.listSavedVideos();
+      setLocalFileCount(remaining.length);
+    }
+
+    return { migrated, failed };
+  };
+
+  const signInWithGoogleDrive = async (): Promise<{ refreshToken: string; email: string | null } | null> => {
+    setIsAuthenticatingDrive(true);
+    try {
+      const state = `gdrive_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const auth = await mobileApi.getGoogleDriveAuthUrl(state);
+      if (!auth.configured || !auth.authUrl) {
+        Alert.alert(
+          'Google Drive Setup Required',
+          auth.error || 'Set GOOGLE_DRIVE_CLIENT_ID & GOOGLE_DRIVE_CLIENT_SECRET (or YOUTUBE_CLIENT_ID/SECRET) in backend/.env.'
+        );
+        return null;
+      }
+
+      // Open Google OAuth consent screen in browser
+      await WebBrowser.openBrowserAsync(auth.authUrl);
+
+      // Poll backend for the completed OAuth callback token (up to ~10 seconds after returning)
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const polled = await mobileApi.pollGoogleDriveAuth(state);
+        if (polled.ready && polled.refreshToken) {
+          return {
+            refreshToken: polled.refreshToken,
+            email: polled.email ?? null
+          };
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+
+      Alert.alert(
+        'Sign-In Incomplete',
+        'Google Drive sign-in was cancelled or did not finish. Please try again.'
+      );
+      return null;
+    } catch (err: any) {
+      Alert.alert('Google Drive Sign-In Error', err?.message || 'Could not complete Google Drive sign-in.');
+      return null;
+    } finally {
+      setIsAuthenticatingDrive(false);
+    }
+  };
+
+  const enableDriveCloudOnlyWithToken = async (token: string, email: string | null) => {
+    const env = getDriveEnvForApi(apiUrl);
+    const folderLabel = getDriveFolderDisplay(apiUrl);
+    const st = await mobileApi.checkGoogleDriveStatus(token, env);
+    if (!st.connected) {
+      Alert.alert('Google Drive Connection Failed', st.error || 'Please sign in again.');
+      return;
+    }
+
+    const { migrated, failed } = await migrateAllDeviceFilesToDrive(token);
+    setDriveRefreshToken(token);
+    setDriveEmail(email);
+    setDriveEnabled(true);
+    await cloudSettingsStore.save({
+      enabled: true,
+      refreshToken: token,
+      email
+    });
+    await refreshLocalAndDriveStatus(token);
+
+    if (migrated > 0 || failed > 0) {
+      Alert.alert(
+        'Google Drive Storage Enabled',
+        failed === 0
+          ? `Moved ${migrated} file${migrated === 1 ? '' : 's'} to ${folderLabel} and cleared device storage. All future media will be stored in your Google Drive only.`
+          : `Moved ${migrated} file${migrated === 1 ? '' : 's'} to Google Drive (${failed} failed and remained on device).`
+      );
+    } else {
+      Alert.alert(
+        'Google Drive Storage Enabled',
+        `All future videos will be stored in ${folderLabel} in your Google Drive with zero local device storage.`
+      );
+    }
+  };
+
+  const handleToggleDrive = async (nextVal: boolean) => {
+    if (!nextVal) {
+      setDriveEnabled(false);
+      await cloudSettingsStore.save({ enabled: false });
+      return;
+    }
+
+    if (!driveRefreshToken) {
+      const signedIn = await signInWithGoogleDrive();
+      if (!signedIn) return;
+      await enableDriveCloudOnlyWithToken(signedIn.refreshToken, signedIn.email);
+      return;
+    }
+
+    await enableDriveCloudOnlyWithToken(driveRefreshToken, driveEmail);
+  };
+
+  const handleDisconnectDrive = () => {
+    Alert.alert(
+      'Disconnect Google Drive',
+      'Turn off Google Drive cloud-only storage and sign out of your Google account on this device?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Disconnect',
+          style: 'destructive',
+          onPress: async () => {
+            await cloudSettingsStore.clearAccount();
+            setDriveEnabled(false);
+            setDriveRefreshToken(null);
+            setDriveEmail(null);
+            await refreshLocalAndDriveStatus(null);
+          }
+        }
+      ]
+    );
+  };
+
+  const handleSave = async () => {
     mobileApi.setBaseUrl(apiUrl);
-    Alert.alert('Settings Saved', 'Your studio preferences and API server URL have been updated.');
+    await cloudSettingsStore.save({ enabled: driveEnabled });
+    await refreshLocalAndDriveStatus(driveRefreshToken, apiUrl);
+    Alert.alert('Settings Saved', 'Your studio preferences and Google Drive settings have been updated.');
   };
 
   const handleTestConnection = async () => {
@@ -101,6 +311,7 @@ export const SettingsScreen: React.FC = () => {
               onPress={() => {
                 setApiUrl(PROD_API_HOST);
                 mobileApi.setBaseUrl(PROD_API_HOST);
+                refreshLocalAndDriveStatus(driveRefreshToken, PROD_API_HOST);
               }}
               activeOpacity={0.8}
             >
@@ -122,6 +333,7 @@ export const SettingsScreen: React.FC = () => {
               onPress={() => {
                 setApiUrl(LOCAL_DEV_FALLBACK);
                 mobileApi.setBaseUrl(LOCAL_DEV_FALLBACK);
+                refreshLocalAndDriveStatus(driveRefreshToken, LOCAL_DEV_FALLBACK);
               }}
               activeOpacity={0.8}
             >
@@ -197,40 +409,119 @@ export const SettingsScreen: React.FC = () => {
           </View>
         </GlassCard>
 
-        {/* 3. Cloud Backup & Sync */}
+        {/* 3. Google Drive (Per-User Cloud-Only Storage) */}
         <GlassCard style={styles.sectionCard}>
           <View style={styles.cardHeader}>
             <View style={{ flex: 1, marginRight: 10 }}>
-              <Text style={styles.cardTitle}>Cloud Backup & Sync</Text>
-              <Text style={styles.cardSub}>Auto-sync rendered reels and history</Text>
+              <Text style={styles.cardTitle}>Google Drive Storage</Text>
+              <Text style={styles.cardSub}>
+                Store videos in your own Google Drive — zero local device storage
+              </Text>
             </View>
             <Switch
-              value={cloudSyncEnabled}
-              onValueChange={setCloudSyncEnabled}
+              value={driveEnabled}
+              onValueChange={handleToggleDrive}
+              disabled={isMigrating || isAuthenticatingDrive}
               trackColor={{ false: THEME.colors.surfaceHighest, true: THEME.colors.primary }}
-              thumbColor={cloudSyncEnabled ? THEME.colors.onPrimary : THEME.colors.textSecondary}
+              thumbColor={driveEnabled ? THEME.colors.onPrimary : THEME.colors.textSecondary}
             />
           </View>
 
-          <View style={styles.providerGrid}>
-            {['AWS S3', 'GCS', 'R2'].map((provider) => {
-              const isSelected = cloudProvider === provider;
-              return (
-                <TouchableOpacity
-                  key={provider}
-                  style={[styles.providerChip, isSelected && styles.providerChipActive]}
-                  onPress={() => setCloudProvider(provider)}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[styles.providerChipText, isSelected && styles.providerChipTextActive]}
-                  >
-                    {provider}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+          <View style={styles.fieldGroup}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.fieldLabel}>
+                {driveEmail ? `Account: ${driveEmail}` : 'Google Account'}
+              </Text>
+              <StatusBadge
+                label={
+                  driveStatus === 'connected'
+                    ? 'CONNECTED'
+                    : driveStatus === 'checking'
+                    ? 'CHECKING...'
+                    : driveStatus === 'unconfigured'
+                    ? 'NOT CONFIGURED'
+                    : 'SIGN IN'
+                }
+                tone={
+                  driveStatus === 'connected'
+                    ? 'success'
+                    : driveStatus === 'checking'
+                    ? 'warning'
+                    : 'neutral'
+                }
+                dot
+                mono
+              />
+            </View>
+            <Text style={styles.monoInput}>{getDriveFolderDisplay(apiUrl)}</Text>
           </View>
+
+          {driveStatusMsg ? (
+            <Text
+              style={[
+                styles.pingResult,
+                { color: driveStatus === 'connected' ? THEME.colors.success : THEME.colors.textSecondary }
+              ]}
+            >
+              {driveStatusMsg} · {localFileCount} file{localFileCount === 1 ? '' : 's'} on device
+            </Text>
+          ) : null}
+
+          {!driveRefreshToken ? (
+            <StudioButton
+              label="Sign in with Google Drive"
+              icon="logo-google"
+              variant="secondary"
+              compact
+              loading={isAuthenticatingDrive}
+              onPress={async () => {
+                const signedIn = await signInWithGoogleDrive();
+                if (signedIn) {
+                  await enableDriveCloudOnlyWithToken(signedIn.refreshToken, signedIn.email);
+                }
+              }}
+            />
+          ) : (
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              {driveEnabled && localFileCount > 0 && !isMigrating && (
+                <View style={{ flex: 1 }}>
+                  <StudioButton
+                    label={`Move ${localFileCount} File${localFileCount === 1 ? '' : 's'} to Drive`}
+                    icon="cloud-upload-outline"
+                    variant="secondary"
+                    compact
+                    onPress={async () => {
+                      const { migrated, failed } = await migrateAllDeviceFilesToDrive(driveRefreshToken);
+                      await refreshLocalAndDriveStatus(driveRefreshToken);
+                      Alert.alert(
+                        'Migration Complete',
+                        `Moved ${migrated} file${migrated === 1 ? '' : 's'} to Google Drive${
+                          failed > 0 ? ` (${failed} failed)` : ' and cleared device storage.'
+                        }`
+                      );
+                    }}
+                  />
+                </View>
+              )}
+              <View style={{ flex: 1 }}>
+                <StudioButton
+                  label="Disconnect Drive"
+                  icon="log-out-outline"
+                  variant="secondary"
+                  compact
+                  disabled={isMigrating}
+                  onPress={handleDisconnectDrive}
+                />
+              </View>
+            </View>
+          )}
+
+          {isMigrating && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <ActivityIndicator size="small" color={THEME.colors.primary} />
+              <Text style={styles.cardSub}>{migrationProgress || 'Moving files to Google Drive...'}</Text>
+            </View>
+          )}
         </GlassCard>
 
         <StudioButton
