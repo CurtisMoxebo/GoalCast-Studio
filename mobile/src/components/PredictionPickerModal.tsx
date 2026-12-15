@@ -931,7 +931,7 @@ export const PredictionPickerModal: React.FC<PredictionPickerModalProps> = ({
 const styles = StyleSheet.create({
   pageContainer: {
     flex: 1,
-    backgroundColor: THEME.colors.background
+    backgroundColor: 'transparent'
   },
   header: {
     flexDirection: 'row',

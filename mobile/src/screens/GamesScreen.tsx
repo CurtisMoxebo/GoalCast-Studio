@@ -339,10 +339,10 @@ export const GamesScreen: React.FC<{
     loadGamesForDate(selectedDate, true, false);
   }, [selectedDate]);
 
-  // Hide floating bottom nav dock during focused multi-step creation flows
+  // Keep bottom nav bar visible on fixture pages; only hide inside full-screen picker or video wizard
   useEffect(() => {
-    onFocusFlowChange?.(homeMode !== 'HUB' || isWizardActive);
-  }, [homeMode, isWizardActive, onFocusFlowChange]);
+    onFocusFlowChange?.(isWizardActive || (!isCorrectScoreMode && activeGameForPicker !== null));
+  }, [isWizardActive, isCorrectScoreMode, activeGameForPicker, onFocusFlowChange]);
 
   // Handle device back action: close picker page -> cancel selection mode -> exit wizard -> return to Home Hub
   useEffect(() => {
@@ -1554,7 +1554,7 @@ export const GamesScreen: React.FC<{
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: THEME.colors.background
+    backgroundColor: 'transparent'
   },
   topControlsRow: {
     flexDirection: 'row',
@@ -1825,7 +1825,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 6,
-    paddingBottom: 80
+    paddingBottom: 185
   },
   centerContainer: {
     flex: 1,
@@ -1923,7 +1923,7 @@ const styles = StyleSheet.create({
   },
   bottomBar: {
     position: 'absolute',
-    bottom: 14,
+    bottom: 92,
     left: 16,
     right: 16,
     backgroundColor: THEME.colors.glassLow,

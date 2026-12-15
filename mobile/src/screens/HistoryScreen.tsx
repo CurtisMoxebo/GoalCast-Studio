@@ -1556,7 +1556,7 @@ export const HistoryScreen: React.FC<{
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: THEME.colors.background
+    backgroundColor: 'transparent'
   },
   header: {
     paddingHorizontal: 20,
@@ -1731,7 +1731,7 @@ const styles = StyleSheet.create({
   // --- Detail Page (Full-Screen View) ---
   detailPageContainer: {
     flex: 1,
-    backgroundColor: THEME.colors.background
+    backgroundColor: 'transparent'
   },
   detailPageHeader: {
     flexDirection: 'row',
