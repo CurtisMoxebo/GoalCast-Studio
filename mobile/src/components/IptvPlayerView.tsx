@@ -423,56 +423,44 @@ export const IptvPlayerView: React.FC<IptvPlayerViewProps> = ({
 
   return (
     <View style={styles.screen}>
-      {/* Top Bar */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} style={styles.iconBtn} activeOpacity={0.75}>
-          <Ionicons name="arrow-back" size={20} color={THEME.colors.textPrimary} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {game ? `${game.homeTeam} vs ${game.awayTeam}` : selectedStream?.name || 'Live TV'}
-          </Text>
-          {game ? (
-            <Text style={styles.headerSub} numberOfLines={1}>
-              {game.competition}
-              {game.status === 'LIVE' && game.homeScore !== null && game.awayScore !== null
-                ? ` · LIVE ${game.homeScore}-${game.awayScore} (${game.statusDetail})`
-                : game.status === 'FINISHED' && game.homeScore !== null && game.awayScore !== null
-                  ? ` · FT ${game.homeScore}-${game.awayScore}`
-                  : ''}
+      {/* Video Player (spans all the way up to the status/notification bar) */}
+      <View style={styles.playerWrapper}>
+        {streamUrl ? (
+          <LiveVideoPlayer
+            key={`${selectedStream?.stream_id}_${streamFormat}_${retryNonce}`}
+            streamUrl={streamUrl}
+            format={streamFormat}
+            fallbackExhausted={fallbackTried && streamFormat === 'm3u8'}
+            onStreamError={handleStreamError}
+            onRetry={() => {
+              setFallbackTried(false);
+              setStreamFormat('ts');
+              setRetryNonce((n) => n + 1);
+            }}
+            onToggleFormat={() => {
+              setStreamFormat((prev) => (prev === 'm3u8' ? 'ts' : 'm3u8'));
+              setRetryNonce((n) => n + 1);
+            }}
+          />
+        ) : (
+          <View style={styles.emptyPlayer}>
+            <Ionicons name="tv-outline" size={40} color={THEME.colors.textMuted} />
+            <Text style={styles.emptyPlayerText}>
+              {game
+                ? 'No matching channel found yet. Select one below or pull down to refresh.'
+                : 'Select a channel to start streaming.'}
             </Text>
-          ) : null}
-        </View>
-      </View>
+          </View>
+        )}
 
-      {/* Video Player */}
-      {streamUrl ? (
-        <LiveVideoPlayer
-          key={`${selectedStream?.stream_id}_${streamFormat}_${retryNonce}`}
-          streamUrl={streamUrl}
-          format={streamFormat}
-          fallbackExhausted={fallbackTried && streamFormat === 'm3u8'}
-          onStreamError={handleStreamError}
-          onRetry={() => {
-            setFallbackTried(false);
-            setStreamFormat('ts');
-            setRetryNonce((n) => n + 1);
-          }}
-          onToggleFormat={() => {
-            setStreamFormat((prev) => (prev === 'm3u8' ? 'ts' : 'm3u8'));
-            setRetryNonce((n) => n + 1);
-          }}
-        />
-      ) : (
-        <View style={styles.emptyPlayer}>
-          <Ionicons name="tv-outline" size={40} color={THEME.colors.textMuted} />
-          <Text style={styles.emptyPlayerText}>
-            {game
-              ? 'No matching channel found yet. Select one below or tap Refresh.'
-              : 'Select a channel to start streaming.'}
-          </Text>
-        </View>
-      )}
+        <TouchableOpacity
+          onPress={onBack}
+          style={styles.floatingBackBtn}
+          activeOpacity={0.75}
+        >
+          <Ionicons name="arrow-back" size={18} color="#FFFFFF" />
+        </TouchableOpacity>
+      </View>
 
       {/* Stream Info + Manual Format Switch */}
       {selectedStream ? (
@@ -723,6 +711,23 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: THEME.colors.textSecondary,
     marginTop: 2
+  },
+  playerWrapper: {
+    width: '100%',
+    position: 'relative'
+  },
+  floatingBackBtn: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(10, 14, 18, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+    justifyContent: 'center',
+    alignItems: 'center'
   },
   playerBox: {
     width: '100%',
