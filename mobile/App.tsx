@@ -19,6 +19,7 @@ import { LiveTvScreen } from './src/screens/LiveTvScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { AppInitialLoadingScreen } from './src/components/AppInitialLoadingScreen';
 import { cloudSettingsStore } from './src/services/cloudSettingsStore';
+import { ensureNotificationPermissions } from './src/services/backgroundTaskService';
 import * as SplashScreen from 'expo-splash-screen';
 
 // Keep the native splash screen visible while JS bundle initializes
@@ -111,6 +112,7 @@ function MainApp() {
 
   React.useEffect(() => {
     cloudSettingsStore.load().catch(() => {});
+    ensureNotificationPermissions().catch(() => {});
   }, []);
   const insets = useSafeAreaInsets();
   const topInset = Math.max(

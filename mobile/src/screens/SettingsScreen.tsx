@@ -26,7 +26,10 @@ import {
   getDriveEnvForApi,
   getDriveFolderDisplay
 } from '../services/cloudSettingsStore';
-import { sendCompletionNotification } from '../services/backgroundTaskService';
+import {
+  runInBackgroundService,
+  sendCompletionNotification
+} from '../services/backgroundTaskService';
 import {
   GlassCard,
   StudioButton,
@@ -135,41 +138,20 @@ export const SettingsScreen: React.FC = () => {
     };
 
     try {
-      // Run inside an Android Foreground Service so uploads continue even if the user switches apps or locks the screen
-      let ranInBackgroundService = false;
-      try {
-        const bgMod = await import('react-native-background-actions');
-        const BackgroundService = bgMod?.default;
-        if (BackgroundService && typeof BackgroundService.start === 'function') {
-          ranInBackgroundService = true;
-          await BackgroundService.start(
-            async () => {
-              await runMigrationLoop(async (current, total, filename) => {
-                await BackgroundService.updateNotification({
-                  taskDesc: `Moving ${current}/${total}: ${filename}`,
-                  progressBar: { max: total, value: current, indeterminate: false }
-                });
-              });
-              await BackgroundService.stop().catch(() => {});
-            },
-            {
-              taskName: 'GoalCastDriveMigration',
-              taskTitle: 'Moving Files to Google Drive',
-              taskDesc: `Preparing ${files.length} file${files.length === 1 ? '' : 's'}...`,
-              taskIcon: { name: 'ic_launcher', type: 'mipmap' },
-              color: '#F3E700',
-              progressBar: { max: files.length, value: 0, indeterminate: false }
-            }
-          );
+      await runInBackgroundService(
+        {
+          taskName: 'GoalCastDriveMigration',
+          taskTitle: 'Moving Files to Google Drive',
+          taskDesc: `Preparing ${files.length} file${files.length === 1 ? '' : 's'}...`,
+          indeterminate: false,
+          progressMax: files.length
+        },
+        async (updateProgress) => {
+          await runMigrationLoop(async (current, total, filename) => {
+            await updateProgress(`Moving ${current}/${total}: ${filename}`, current, total);
+          });
         }
-      } catch (bgErr: any) {
-        console.warn('[Settings] Background service unavailable, running in foreground:', bgErr?.message || bgErr);
-        ranInBackgroundService = false;
-      }
-
-      if (!ranInBackgroundService) {
-        await runMigrationLoop();
-      }
+      );
     } finally {
       setIsMigrating(false);
       setMigrationCurrent(0);

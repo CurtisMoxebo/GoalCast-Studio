@@ -27,6 +27,7 @@ import { mobileApi } from '../services/api';
 import { deviceStorage } from '../services/deviceStorage';
 import { cloudSettingsStore } from '../services/cloudSettingsStore';
 import {
+  ensureNotificationPermissions,
   runInBackgroundService,
   sendCompletionNotification
 } from '../services/backgroundTaskService';
@@ -228,6 +229,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   // Poll video rendering progress
   useEffect(() => {
     if (!visible || !jobId) return;
+
+    // Request notification permission upfront before the job finishes (if not yet granted)
+    ensureNotificationPermissions().catch(() => {});
 
     setIsRendering(true);
     setIsDownloadingVideo(false);
