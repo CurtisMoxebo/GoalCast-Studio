@@ -8,7 +8,12 @@ export interface MediaAssetInfo {
   name: string;
   type: 'video' | 'audio';
   path: string;
+  sizeBytes?: number;
 }
+
+const ALLOWED_VIDEO_EXTS = new Set(['.mp4', '.mov', '.m4v', '.webm']);
+const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg']);
+const RESOURCE_NAMES_FILE = 'resource_names.json';
 
 export const RESOURCE_SUBDIRS = {
   backgroundVideos: 'background_videos',
@@ -136,14 +141,113 @@ export class AssetsManager {
     return path.join(this.resourcesDir, safeName);
   }
 
+  private getResourceNamesFilePath(): string {
+    return path.join(this.resourcesDir, RESOURCE_NAMES_FILE);
+  }
+
+  private loadResourceNames(): Record<string, string> {
+    try {
+      const p = this.getResourceNamesFilePath();
+      if (fs.existsSync(p)) {
+        const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+        if (parsed && typeof parsed === 'object') {
+          return parsed as Record<string, string>;
+        }
+      }
+    } catch (err: any) {
+      console.warn('[AssetsManager] Could not read resource_names.json:', err?.message);
+    }
+    return {};
+  }
+
+  private saveResourceNames(map: Record<string, string>): void {
+    try {
+      if (!fs.existsSync(this.resourcesDir)) {
+        fs.mkdirSync(this.resourcesDir, { recursive: true });
+      }
+      fs.writeFileSync(this.getResourceNamesFilePath(), JSON.stringify(map, null, 2), 'utf8');
+    } catch (err: any) {
+      console.warn('[AssetsManager] Could not save resource_names.json:', err?.message);
+    }
+  }
+
+  public setResourceDisplayName(filename: string, displayName: string): void {
+    const safeName = path.basename(filename);
+    const cleaned = displayName.trim();
+    if (!safeName || !cleaned) return;
+    const names = this.loadResourceNames();
+    names[safeName] = cleaned;
+    this.saveResourceNames(names);
+  }
+
+  public deleteResourceDisplayName(filename: string): void {
+    const safeName = path.basename(filename);
+    const names = this.loadResourceNames();
+    if (safeName in names) {
+      delete names[safeName];
+      this.saveResourceNames(names);
+    }
+  }
+
+  public ensureResourceSubdir(type: 'video' | 'audio'): string {
+    const subdir = this.getSubdirPath(type === 'video' ? 'backgroundVideos' : 'backgroundAudio');
+    if (!fs.existsSync(subdir)) {
+      fs.mkdirSync(subdir, { recursive: true });
+    }
+    return subdir;
+  }
+
+  public renameResource(
+    type: 'video' | 'audio',
+    filename: string,
+    newDisplayName: string
+  ): MediaAssetInfo {
+    const safeName = path.basename(filename);
+    const cleanedName = newDisplayName.trim();
+    if (!cleanedName) {
+      throw new Error('Resource name cannot be empty.');
+    }
+
+    const list =
+      type === 'video' ? this.getAvailableBackgroundVideos() : this.getAvailableBackgroundAudio();
+    const existing = list.find((a) => a.filename === safeName);
+    if (!existing) {
+      throw new Error(`Resource "${safeName}" not found.`);
+    }
+
+    this.setResourceDisplayName(safeName, cleanedName);
+    return {
+      ...existing,
+      name: cleanedName
+    };
+  }
+
+  public deleteResource(type: 'video' | 'audio', filename: string): { deletedFilename: string } {
+    const safeName = path.basename(filename);
+    const list =
+      type === 'video' ? this.getAvailableBackgroundVideos() : this.getAvailableBackgroundAudio();
+    const existing = list.find((a) => a.filename === safeName);
+    if (!existing) {
+      throw new Error(`Resource "${safeName}" not found.`);
+    }
+
+    if (fs.existsSync(existing.path)) {
+      fs.unlinkSync(existing.path);
+    }
+    this.deleteResourceDisplayName(safeName);
+    return { deletedFilename: safeName };
+  }
+
   getAvailableBackgroundVideos(): MediaAssetInfo[] {
     const videosDir = this.getSubdirPath('backgroundVideos');
     const found = new Map<string, string>();
+    const customNames = this.loadResourceNames();
 
-    // Primary: any .mp4 file inside resources/background_videos/
+    // Primary: any supported video file inside resources/background_videos/
     if (fs.existsSync(videosDir)) {
       for (const file of fs.readdirSync(videosDir)) {
-        if (file.toLowerCase().endsWith('.mp4')) {
+        const ext = path.extname(file).toLowerCase();
+        if (ALLOWED_VIDEO_EXTS.has(ext)) {
           found.set(file, path.join(videosDir, file));
         }
       }
@@ -161,24 +265,32 @@ export class AssetsManager {
 
     return Array.from(found.entries())
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([file, fullPath], idx) => ({
-        id: file,
-        filename: file,
-        name: `Background Video ${idx + 1}`,
-        type: 'video',
-        path: fullPath
-      }));
+      .map(([file, fullPath], idx) => {
+        let sizeBytes: number | undefined;
+        try {
+          sizeBytes = fs.statSync(fullPath).size;
+        } catch {}
+        return {
+          id: file,
+          filename: file,
+          name: customNames[file] || `Background Video ${idx + 1}`,
+          type: 'video',
+          path: fullPath,
+          sizeBytes
+        };
+      });
   }
 
   getAvailableBackgroundAudio(): MediaAssetInfo[] {
     const audioDir = this.getSubdirPath('backgroundAudio');
     const found = new Map<string, string>();
+    const customNames = this.loadResourceNames();
 
-    // Primary: any .mp3 or .wav file inside resources/background_audio/
+    // Primary: any supported audio file inside resources/background_audio/
     if (fs.existsSync(audioDir)) {
       for (const file of fs.readdirSync(audioDir)) {
-        const lower = file.toLowerCase();
-        if (lower.endsWith('.mp3') || lower.endsWith('.wav')) {
+        const ext = path.extname(file).toLowerCase();
+        if (ALLOWED_AUDIO_EXTS.has(ext)) {
           found.set(file, path.join(audioDir, file));
         }
       }
@@ -200,13 +312,20 @@ export class AssetsManager {
 
     return Array.from(found.entries())
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([file, fullPath], idx) => ({
-        id: file,
-        filename: file,
-        name: `Background Beat ${idx + 1}`,
-        type: 'audio',
-        path: fullPath
-      }));
+      .map(([file, fullPath], idx) => {
+        let sizeBytes: number | undefined;
+        try {
+          sizeBytes = fs.statSync(fullPath).size;
+        } catch {}
+        return {
+          id: file,
+          filename: file,
+          name: customNames[file] || `Background Beat ${idx + 1}`,
+          type: 'audio',
+          path: fullPath,
+          sizeBytes
+        };
+      });
   }
 
   getSoundEffects(): { swoosh: string; celebration: string; ding: string } {

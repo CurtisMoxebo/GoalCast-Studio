@@ -12,9 +12,25 @@ import {
 
 export class MobileApiService {
   private baseUrl: string;
+  private mediaAssetsListeners = new Set<() => void>();
 
   constructor(baseUrl = API_BASE_URL) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
+  }
+
+  onMediaAssetsChanged(listener: () => void): () => void {
+    this.mediaAssetsListeners.add(listener);
+    return () => {
+      this.mediaAssetsListeners.delete(listener);
+    };
+  }
+
+  notifyMediaAssetsChanged(): void {
+    this.mediaAssetsListeners.forEach((fn) => {
+      try {
+        fn();
+      } catch {}
+    });
   }
 
   getBaseUrl(): string {
@@ -24,6 +40,7 @@ export class MobileApiService {
   setBaseUrl(url: string): void {
     if (url && typeof url === 'string') {
       this.baseUrl = url.trim().replace(/\/$/, '');
+      this.notifyMediaAssetsChanged();
     }
   }
 
@@ -937,6 +954,75 @@ export class MobileApiService {
     }
     const data = await res.json();
     return data.games || [];
+  }
+
+  // =========================================================================
+  // SERVER VIDEO & AUDIO RESOURCES MANAGEMENT
+  // =========================================================================
+
+  async uploadServerResource(
+    type: 'video' | 'audio',
+    localUri: string,
+    filename: string,
+    displayName: string
+  ): Promise<MediaAsset> {
+    const FileSystem = await import('expo-file-system/legacy');
+    const qs = new URLSearchParams({
+      type,
+      filename,
+      name: displayName.trim()
+    });
+    const url = `${this.baseUrl}/api/media/resources?${qs.toString()}`;
+    const result = await FileSystem.uploadAsync(url, localUri, {
+      httpMethod: 'POST',
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      headers: { 'Content-Type': 'application/octet-stream' }
+    });
+    const parsed = JSON.parse(result.body || '{}');
+    if (result.status < 200 || result.status >= 300 || !parsed.asset) {
+      throw new Error(parsed.error || `Failed to upload ${type} resource (HTTP ${result.status})`);
+    }
+    this.notifyMediaAssetsChanged();
+    return parsed.asset;
+  }
+
+  async renameServerResource(
+    type: 'video' | 'audio',
+    filename: string,
+    newName: string
+  ): Promise<MediaAsset> {
+    const res = await fetch(
+      `${this.baseUrl}/api/media/resources/${type}/${encodeURIComponent(filename)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newName.trim() })
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.asset) {
+      throw new Error(data.error || `Failed to rename ${type} resource`);
+    }
+    this.notifyMediaAssetsChanged();
+    return data.asset;
+  }
+
+  async deleteServerResource(
+    type: 'video' | 'audio',
+    filename: string
+  ): Promise<{ success: boolean; deletedFilename: string }> {
+    const res = await fetch(
+      `${this.baseUrl}/api/media/resources/${type}/${encodeURIComponent(filename)}`,
+      {
+        method: 'DELETE'
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Failed to delete ${type} resource`);
+    }
+    this.notifyMediaAssetsChanged();
+    return data;
   }
 }
 

@@ -321,17 +321,23 @@ export const GamesScreen: React.FC<{
   const [previewScheduledTime, setPreviewScheduledTime] = useState<string | undefined>(undefined);
   const [isPreviewModalVisible, setIsPreviewModalVisible] = useState(false);
 
-  // Load betting options and media assets on mount
+  // Load betting options and media assets on mount + refresh whenever server resources change
   useEffect(() => {
     mobileApi.fetchBettingOptions().then((res) => {
       setBettingOptions(res.options || []);
     }).catch(console.warn);
 
-    mobileApi.fetchMediaAssets().then((res) => {
-      setAvailableVideos(res.backgroundVideos || []);
-      setAvailableAudio(res.backgroundAudio || []);
-      setAvailableVoices(res.voices || []);
-    }).catch(console.warn);
+    const loadMedia = () => {
+      mobileApi.fetchMediaAssets().then((res) => {
+        setAvailableVideos(res.backgroundVideos || []);
+        setAvailableAudio(res.backgroundAudio || []);
+        setAvailableVoices(res.voices || []);
+      }).catch(console.warn);
+    };
+
+    loadMedia();
+    const unsubscribe = mobileApi.onMediaAssetsChanged(loadMedia);
+    return unsubscribe;
   }, []);
 
   // Fetch games whenever selectedDate changes (uses session cache if date is already loaded)

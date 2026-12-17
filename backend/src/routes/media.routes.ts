@@ -26,12 +26,14 @@ router.get('/assets', (_req: Request, res: Response) => {
     backgroundVideos: videos.map((v) => ({
       id: v.id,
       name: v.name,
-      filename: v.filename
+      filename: v.filename,
+      sizeBytes: v.sizeBytes
     })),
     backgroundAudio: audio.map((a) => ({
       id: a.id,
       name: a.name,
-      filename: a.filename
+      filename: a.filename,
+      sizeBytes: a.sizeBytes
     })),
     voices: getTTSService().getAvailableVoices(),
     defaultSettings: {
@@ -104,11 +106,19 @@ router.get('/stream/:filename', (req: Request, res: Response): void => {
   }
 
   const lower = safeName.toLowerCase();
-  const contentType = lower.endsWith('.mp4')
+  const contentType = lower.endsWith('.mp4') || lower.endsWith('.m4v')
     ? 'video/mp4'
-    : lower.endsWith('.wav')
-      ? 'audio/wav'
-      : 'audio/mpeg';
+    : lower.endsWith('.mov')
+      ? 'video/quicktime'
+      : lower.endsWith('.webm')
+        ? 'video/webm'
+        : lower.endsWith('.wav')
+          ? 'audio/wav'
+          : lower.endsWith('.m4a') || lower.endsWith('.aac')
+            ? 'audio/mp4'
+            : lower.endsWith('.ogg')
+              ? 'audio/ogg'
+              : 'audio/mpeg';
 
   streamFileWithRange(req, res, matched.path, contentType);
 });
@@ -227,6 +237,168 @@ router.post('/upload-custom', (req: Request, res: Response): void => {
   });
 
   req.pipe(writeStream);
+});
+
+/**
+ * POST /api/media/resources?type=video|audio&filename=...&name=...
+ * Uploads and permanently stores a new background video or background audio
+ * resource on the server under resources/background_videos or resources/background_audio.
+ */
+router.post('/resources', (req: Request, res: Response): void => {
+  const mediaType = String(req.query.type || '').toLowerCase();
+  const rawFilename = String(req.query.filename || '');
+  const displayName = String(req.query.name || '').trim();
+
+  if (mediaType !== 'video' && mediaType !== 'audio') {
+    res.status(400).json({ error: 'Query parameter "type" must be "video" or "audio".' });
+    return;
+  }
+
+  const allowedVideoExts = new Set(['.mp4', '.mov', '.m4v', '.webm']);
+  const allowedAudioExts = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg']);
+  const baseOriginal = path.basename(rawFilename);
+  const rawExt = path.extname(baseOriginal).toLowerCase();
+  const fallbackExt = mediaType === 'video' ? '.mp4' : '.mp3';
+  const ext =
+    mediaType === 'video'
+      ? allowedVideoExts.has(rawExt) ? rawExt : fallbackExt
+      : allowedAudioExts.has(rawExt) ? rawExt : fallbackExt;
+
+  const slugSource = (displayName || path.basename(baseOriginal, rawExt) || `${mediaType}_${Date.now()}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  const storedFilename = `${mediaType === 'video' ? 'bg_video' : 'bg_audio'}_${slugSource || 'asset'}_${Date.now()}${ext}`;
+  const targetDir = assetsManager.ensureResourceSubdir(mediaType);
+  const destPath = path.join(targetDir, storedFilename);
+
+  const MAX_BYTES = 200 * 1024 * 1024;
+  let receivedBytes = 0;
+  let aborted = false;
+
+  const writeStream = fs.createWriteStream(destPath);
+
+  req.on('data', (chunk: Buffer) => {
+    receivedBytes += chunk.length;
+    if (receivedBytes > MAX_BYTES && !aborted) {
+      aborted = true;
+      writeStream.destroy();
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {}
+      res.status(413).json({ error: 'Resource file exceeds 200 MB limit.' });
+      req.destroy();
+    }
+  });
+
+  req.on('error', (err) => {
+    if (aborted) return;
+    aborted = true;
+    writeStream.destroy();
+    try {
+      if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+    } catch {}
+    res.status(500).json({ error: err?.message || 'Upload stream interrupted.' });
+  });
+
+  writeStream.on('error', (err) => {
+    if (aborted) return;
+    aborted = true;
+    try {
+      if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+    } catch {}
+    res.status(500).json({ error: err?.message || 'Failed to save resource file.' });
+  });
+
+  writeStream.on('finish', () => {
+    if (aborted) return;
+    if (receivedBytes === 0) {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {}
+      res.status(400).json({ error: 'Empty file uploaded.' });
+      return;
+    }
+
+    const finalLabel =
+      displayName ||
+      path.basename(baseOriginal, rawExt).replace(/[_-]+/g, ' ').trim() ||
+      storedFilename;
+    assetsManager.setResourceDisplayName(storedFilename, finalLabel);
+
+    console.log(
+      `[MediaRoutes] 💾 Saved permanent ${mediaType} resource "${finalLabel}" -> ${storedFilename} (${(receivedBytes / (1024 * 1024)).toFixed(2)} MB)`
+    );
+    res.status(201).json({
+      success: true,
+      asset: {
+        id: storedFilename,
+        filename: storedFilename,
+        name: finalLabel,
+        type: mediaType,
+        sizeBytes: receivedBytes
+      }
+    });
+  });
+
+  req.pipe(writeStream);
+});
+
+/**
+ * PATCH /api/media/resources/:type/:filename
+ * Renames the display name of a permanent background video or audio resource.
+ */
+router.patch('/resources/:type/:filename', (req: Request, res: Response): void => {
+  const mediaType = String(req.params.type || '').toLowerCase();
+  const filename = String(req.params.filename || '');
+  const newName = String(req.body?.name || '').trim();
+
+  if (mediaType !== 'video' && mediaType !== 'audio') {
+    res.status(400).json({ error: 'Type must be "video" or "audio".' });
+    return;
+  }
+  if (!newName) {
+    res.status(400).json({ error: 'New name is required.' });
+    return;
+  }
+
+  try {
+    const updated = assetsManager.renameResource(mediaType, filename, newName);
+    res.json({
+      success: true,
+      asset: {
+        id: updated.id,
+        filename: updated.filename,
+        name: updated.name,
+        type: updated.type,
+        sizeBytes: updated.sizeBytes
+      }
+    });
+  } catch (err: any) {
+    res.status(404).json({ error: err?.message || 'Resource not found.' });
+  }
+});
+
+/**
+ * DELETE /api/media/resources/:type/:filename
+ * Deletes a permanent background video or audio resource from the server.
+ */
+router.delete('/resources/:type/:filename', (req: Request, res: Response): void => {
+  const mediaType = String(req.params.type || '').toLowerCase();
+  const filename = String(req.params.filename || '');
+
+  if (mediaType !== 'video' && mediaType !== 'audio') {
+    res.status(400).json({ error: 'Type must be "video" or "audio".' });
+    return;
+  }
+
+  try {
+    const result = assetsManager.deleteResource(mediaType, filename);
+    res.json({ success: true, deletedFilename: result.deletedFilename });
+  } catch (err: any) {
+    res.status(404).json({ error: err?.message || 'Resource not found.' });
+  }
 });
 
 export default router;

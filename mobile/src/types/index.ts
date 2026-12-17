@@ -163,6 +163,7 @@ export interface MediaAsset {
   id: string;
   name: string;
   filename: string;
+  sizeBytes?: number;
 }
 
 export interface VoiceOption {

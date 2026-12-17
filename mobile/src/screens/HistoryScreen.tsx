@@ -685,16 +685,14 @@ export const HistoryScreen: React.FC<{
     }
 
     triggerHaptic();
-    if (availableVideos.length === 0 || availableVoices.length === 0) {
-      mobileApi
-        .fetchMediaAssets()
-        .then((res) => {
-          setAvailableVideos(res.backgroundVideos || []);
-          setAvailableAudio(res.backgroundAudio || []);
-          setAvailableVoices(res.voices || []);
-        })
-        .catch((err) => console.warn('[HistoryScreen] Failed to load media assets:', err));
-    }
+    mobileApi
+      .fetchMediaAssets()
+      .then((res) => {
+        setAvailableVideos(res.backgroundVideos || []);
+        setAvailableAudio(res.backgroundAudio || []);
+        setAvailableVoices(res.voices || []);
+      })
+      .catch((err) => console.warn('[HistoryScreen] Failed to load media assets:', err));
 
     setIsRecapWizardActive(true);
   };

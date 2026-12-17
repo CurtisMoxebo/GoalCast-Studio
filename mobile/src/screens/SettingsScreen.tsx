@@ -36,6 +36,7 @@ import {
   StatusBadge,
   MONO_FONT
 } from '../components/ui/FloodlightUI';
+import { VideoResourcesSection } from '../components/VideoResourcesSection';
 
 export const SettingsScreen: React.FC = () => {
   const [apiUrl, setApiUrl] = useState(mobileApi.getBaseUrl());
@@ -468,7 +469,10 @@ export const SettingsScreen: React.FC = () => {
           ) : null}
         </GlassCard>
 
-        {/* 2. Generation Defaults */}
+        {/* 2. Video Resources (Server Background Videos & Audio) */}
+        <VideoResourcesSection />
+
+        {/* 3. Generation Defaults */}
         <GlassCard style={styles.sectionCard}>
           <Text style={styles.cardTitle}>Generation Defaults</Text>
 
