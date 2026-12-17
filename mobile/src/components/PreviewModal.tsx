@@ -226,12 +226,10 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     );
   };
 
-  // Poll video rendering progress
+  // Poll video rendering progress + download/upload inside a single Android Foreground Service
+  // so leaving the app during rendering still completes the download/upload and sends a notification.
   useEffect(() => {
     if (!visible || !jobId) return;
-
-    // Request notification permission upfront before the job finishes (if not yet granted)
-    ensureNotificationPermissions().catch(() => {});
 
     setIsRendering(true);
     setIsDownloadingVideo(false);
@@ -241,115 +239,153 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     setLocalVideoUri(null);
 
     let isMounted = true;
-    let pollInterval: NodeJS.Timeout;
+    let cancelled = false;
 
-    const poll = async () => {
+    const videoTypeTitle =
+      videoType === 'RECAP'
+        ? 'Recap Video'
+        : videoType === 'CORRECT_SCORE'
+          ? 'Exact Score Video'
+          : videoType === 'SIMULATION'
+            ? 'Match Simulation'
+            : 'Prediction Video';
+
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    (async () => {
       try {
-        const job = await mobileApi.getJobProgress(jobId);
-        if (!isMounted) return;
+        await runInBackgroundService(
+          {
+            taskName: `GoalCastRender_${videoType}`,
+            taskTitle: `Generating ${videoTypeTitle}`,
+            taskDesc: 'Initializing render workspace...',
+            indeterminate: false,
+            progressMax: 100
+          },
+          async (updateProgress) => {
+            while (!cancelled) {
+              try {
+                const job = await mobileApi.getJobProgress(jobId);
+                if (cancelled) return;
 
-        setProgressPercent(job.percent || 10);
-        setProgressMessage(job.message || 'Processing...');
+                const pct = Math.min(99, Math.max(5, Number(job.percent) || 10));
+                const msg = job.message || 'Processing...';
 
-        if (job.status === 'COMPLETED') {
-          clearInterval(pollInterval);
-          setProgressPercent(100);
-          setIsDownloadingVideo(true);
-
-          const primaryFilename = groupId ? `goalcast_${groupId}.mp4` : `goalcast_${jobId}.mp4`;
-
-          if (cloudSettingsStore.isCloudOnlyEnabled()) {
-            const refreshToken = cloudSettingsStore.getRefreshToken()!;
-            const driveEnv = cloudSettingsStore.getDriveEnv();
-            setProgressMessage('Uploading video to your Google Drive...');
-            try {
-              await runInBackgroundService(
-                {
-                  taskName: 'GoalCastDriveUpload',
-                  taskTitle: 'Saving Video to Google Drive',
-                  taskDesc: `Uploading ${primaryFilename} to Google Drive...`,
-                  indeterminate: true
-                },
-                async () => {
-                  await mobileApi.uploadJobToGoogleDrive({
-                    refreshToken,
-                    jobId,
-                    groupId: groupId || jobId,
-                    filename: primaryFilename,
-                    env: driveEnv
-                  });
+                if (isMounted) {
+                  setProgressPercent(pct);
+                  setProgressMessage(msg);
                 }
-              );
-              const streamUrl = mobileApi.getGoogleDriveStreamUrl(refreshToken, primaryFilename, driveEnv);
-              await sendCompletionNotification(
-                'Video Saved to Google Drive',
-                'Your GoalCast video is ready in Google Drive.'
-              );
-              if (isMounted) {
-                setLocalVideoUri(streamUrl);
-                setIsRendering(false);
-              }
-            } catch (cloudErr: any) {
-              console.warn('[PreviewModal] Google Drive upload fallback to server stream:', cloudErr);
-              if (isMounted) {
-                setLocalVideoUri(mobileApi.getVideoDownloadUrl(jobId));
-                setIsRendering(false);
-              }
-            }
-          } else {
-            setProgressMessage('Downloading video to device storage...');
+                await updateProgress(`${pct}% · ${msg}`, pct, 100);
 
-            // Download in background service so switching apps doesn't interrupt the download
-            const downloadUrl = mobileApi.getVideoDownloadUrl(jobId);
-            const localUri = await runInBackgroundService(
-              {
-                taskName: 'GoalCastVideoDownload',
-                taskTitle: 'Downloading Video',
-                taskDesc: `Saving ${primaryFilename} to your device...`,
-                indeterminate: true
-              },
-              async () => {
-                const savedUri = await deviceStorage.saveVideoToDevice(downloadUrl, primaryFilename);
-                if (groupId && jobId && groupId !== jobId) {
-                  try {
-                    const jobDestination = deviceStorage.getVideoUri(`goalcast_${jobId}.mp4`);
-                    await FileSystem.copyAsync({ from: savedUri, to: jobDestination });
-                  } catch (copyErr) {
-                    console.warn('[PreviewModal] Could not copy video to jobId destination:', copyErr);
+                if (job.status === 'COMPLETED') {
+                  if (isMounted) {
+                    setProgressPercent(100);
+                    setIsDownloadingVideo(true);
                   }
+
+                  const primaryFilename = groupId ? `goalcast_${groupId}.mp4` : `goalcast_${jobId}.mp4`;
+
+                  if (cloudSettingsStore.isCloudOnlyEnabled()) {
+                    const refreshToken = cloudSettingsStore.getRefreshToken()!;
+                    const driveEnv = cloudSettingsStore.getDriveEnv();
+                    if (isMounted) {
+                      setProgressMessage('Uploading video to your Google Drive...');
+                    }
+                    await updateProgress('Uploading video to Google Drive...', 100, 100);
+
+                    try {
+                      await mobileApi.uploadJobToGoogleDrive({
+                        refreshToken,
+                        jobId,
+                        groupId: groupId || jobId,
+                        filename: primaryFilename,
+                        env: driveEnv
+                      });
+                      const streamUrl = mobileApi.getGoogleDriveStreamUrl(
+                        refreshToken,
+                        primaryFilename,
+                        driveEnv
+                      );
+                      await sendCompletionNotification(
+                        `${videoTypeTitle} Ready`,
+                        `Your ${videoTypeTitle.toLowerCase()} is saved in Google Drive and ready to review.`
+                      );
+                      if (isMounted) {
+                        setLocalVideoUri(streamUrl);
+                        setIsRendering(false);
+                      }
+                    } catch (cloudErr: any) {
+                      console.warn('[PreviewModal] Google Drive upload fallback to server stream:', cloudErr);
+                      await sendCompletionNotification(
+                        `${videoTypeTitle} Ready`,
+                        `Your ${videoTypeTitle.toLowerCase()} finished rendering and is ready to review.`
+                      );
+                      if (isMounted) {
+                        setLocalVideoUri(mobileApi.getVideoDownloadUrl(jobId));
+                        setIsRendering(false);
+                      }
+                    }
+                  } else {
+                    if (isMounted) {
+                      setProgressMessage('Downloading video to device storage...');
+                    }
+                    await updateProgress('Downloading video to device...', 100, 100);
+
+                    const downloadUrl = mobileApi.getVideoDownloadUrl(jobId);
+                    const savedUri = await deviceStorage.saveVideoToDevice(downloadUrl, primaryFilename);
+
+                    if (groupId && jobId && groupId !== jobId) {
+                      try {
+                        const jobDestination = deviceStorage.getVideoUri(`goalcast_${jobId}.mp4`);
+                        await FileSystem.copyAsync({ from: savedUri, to: jobDestination });
+                      } catch (copyErr) {
+                        console.warn('[PreviewModal] Could not copy video to jobId destination:', copyErr);
+                      }
+                    }
+
+                    await sendCompletionNotification(
+                      `${videoTypeTitle} Ready`,
+                      `Your ${videoTypeTitle.toLowerCase()} has finished downloading and is ready to review.`
+                    );
+
+                    if (isMounted) {
+                      setLocalVideoUri(savedUri);
+                      setIsRendering(false);
+                    }
+                  }
+                  return;
                 }
-                return savedUri;
+
+                if (job.status === 'FAILED') {
+                  await sendCompletionNotification(
+                    `${videoTypeTitle} Failed`,
+                    job.error || 'Video rendering failed.'
+                  );
+                  if (isMounted) {
+                    setIsRendering(false);
+                    Alert.alert('Render Failed', job.error || 'Video rendering failed');
+                  }
+                  return;
+                }
+              } catch (err: any) {
+                console.warn('[PreviewModal] Polling error:', err);
               }
-            );
 
-            await sendCompletionNotification(
-              'Video Download Complete',
-              'Your GoalCast video has finished downloading and is ready to review.'
-            );
-
-            if (isMounted) {
-              setLocalVideoUri(localUri);
-              setIsRendering(false);
+              await sleep(2000);
             }
           }
-        } else if (job.status === 'FAILED') {
-          clearInterval(pollInterval);
-          if (isMounted) {
-            setIsRendering(false);
-            Alert.alert('Render Failed', job.error || 'Video rendering failed');
-          }
-        }
+        );
       } catch (err: any) {
-        console.warn('[PreviewModal] Polling error:', err);
+        console.warn('[PreviewModal] Background render pipeline error:', err);
+        if (isMounted) {
+          setIsRendering(false);
+        }
       }
-    };
-
-    poll();
-    pollInterval = setInterval(poll, 2000);
+    })();
 
     return () => {
       isMounted = false;
-      clearInterval(pollInterval);
+      cancelled = true;
     };
   }, [visible, jobId]);
 
