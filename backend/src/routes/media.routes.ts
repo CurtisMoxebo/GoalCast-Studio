@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { assetsManager } from '../services/video/assetsManager';
+import { customTeamLogoStore } from '../services/media/customTeamLogoStore';
 import { getTTSService } from '../services/tts/ttsFactory';
 import { voicePreviewService } from '../services/tts/voicePreviewService';
 import {
@@ -398,6 +399,38 @@ router.delete('/resources/:type/:filename', (req: Request, res: Response): void 
     res.json({ success: true, deletedFilename: result.deletedFilename });
   } catch (err: any) {
     res.status(404).json({ error: err?.message || 'Resource not found.' });
+  }
+});
+
+/**
+ * GET /api/media/team-logos
+ * Returns all user-saved custom team logo URLs keyed by normalized team name.
+ */
+router.get('/team-logos', (_req: Request, res: Response): void => {
+  res.json({
+    success: true,
+    logos: customTeamLogoStore.getAll()
+  });
+});
+
+/**
+ * POST /api/media/team-logo
+ * Saves a manual logo URL for a team whose official logo is missing.
+ */
+router.post('/team-logo', (req: Request, res: Response): void => {
+  try {
+    const teamName = String(req.body?.teamName || '').trim();
+    const logoUrl = String(req.body?.logoUrl || '').trim();
+    const saved = customTeamLogoStore.setLogo(teamName, logoUrl);
+    console.log(`[MediaRoutes] 🛡️ Saved custom logo for "${teamName}" -> ${saved.logoUrl}`);
+    res.json({
+      success: true,
+      teamName,
+      key: saved.key,
+      logoUrl: saved.logoUrl
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Invalid team logo payload.' });
   }
 });
 

@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { getAIService } from '../services/ai/aiFactory';
 import { MatchAnalyticsService } from '../services/analytics/matchAnalyticsService';
 import { SUPPORTED_LEAGUES } from '../services/fixtures/realFixturesService';
+import { customTeamLogoStore } from '../services/media/customTeamLogoStore';
 
 const router = Router();
 
@@ -192,13 +193,22 @@ router.get('/live-day', async (req: Request, res: Response): Promise<void> => {
                 (status === 'LIVE' ? 'LIVE' : status === 'FINISHED' ? 'FT' : '')
             ).trim();
 
+            const customHomeLogo = customTeamLogoStore.getLogo(homeTeam);
+            const customAwayLogo = customTeamLogoStore.getLogo(awayTeam);
+            const espnHomeFallback = home.id
+              ? `https://a.espncdn.com/i/teamlogos/soccer/500/${home.id}.png`
+              : '';
+            const espnAwayFallback = away.id
+              ? `https://a.espncdn.com/i/teamlogos/soccer/500/${away.id}.png`
+              : '';
+
             seen.add(id);
             games.push({
               id: `espn_${id}`,
               homeTeam,
               awayTeam,
-              homeTeamLogo: String(home.logo || ''),
-              awayTeamLogo: String(away.logo || ''),
+              homeTeamLogo: customHomeLogo || String(home.logo || espnHomeFallback),
+              awayTeamLogo: customAwayLogo || String(away.logo || espnAwayFallback),
               competition,
               competitionLogo,
               kickoffTime: kickoffIso || `${targetDate}T12:00:00Z`,
@@ -278,12 +288,23 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 
     // For today's date, strictly return only games that have NOT started yet
     const nowMs = Date.now();
-    const games = isToday
+    const filteredGames = isToday
       ? fetchedGames.filter((g) => {
           const kickoffMs = new Date(g.kickoffTime).getTime();
           return !isNaN(kickoffMs) && kickoffMs > nowMs;
         })
       : fetchedGames;
+
+    const games = filteredGames.map((g) => {
+      const customHome = customTeamLogoStore.getLogo(g.homeTeam);
+      const customAway = customTeamLogoStore.getLogo(g.awayTeam);
+      if (!customHome && !customAway) return g;
+      return {
+        ...g,
+        homeTeamLogo: customHome || g.homeTeamLogo,
+        awayTeamLogo: customAway || g.awayTeamLogo
+      };
+    });
 
     console.log(`[GamesRoute] ✅ Found ${games.length} matches for ${targetDate}`);
     if (games.length > 0) {

@@ -78,7 +78,11 @@ function getTeamMonogram(teamName: string): string {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
-const TeamLogoBadge: React.FC<{ uri?: string; teamName: string }> = ({ uri, teamName }) => {
+const TeamLogoBadge: React.FC<{
+  uri?: string;
+  teamName: string;
+  onPressMissingLogo?: (teamName: string) => void;
+}> = ({ uri, teamName, onPressMissingLogo }) => {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -96,11 +100,19 @@ const TeamLogoBadge: React.FC<{ uri?: string; teamName: string }> = ({ uri, team
   }
 
   return (
-    <View style={styles.teamLogoFallback}>
+    <TouchableOpacity
+      style={styles.teamLogoFallback}
+      onPress={(e) => {
+        e.stopPropagation();
+        onPressMissingLogo?.(teamName);
+      }}
+      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+      activeOpacity={0.75}
+    >
       <Text style={styles.teamLogoFallbackText} numberOfLines={1}>
         {getTeamMonogram(teamName)}
       </Text>
-    </View>
+    </TouchableOpacity>
   );
 };
 
@@ -148,6 +160,38 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
   // Player state
   const [selectedGame, setSelectedGame] = useState<LiveDayGame | null>(null);
   const [directChannel, setDirectChannel] = useState<XtreamLiveStream | null>(null);
+
+  // Manual team logo URL modal state
+  const [logoEditTeam, setLogoEditTeam] = useState<string | null>(null);
+  const [logoEditUrl, setLogoEditUrl] = useState('');
+  const [isSavingLogo, setIsSavingLogo] = useState(false);
+
+  const handleSaveCustomLogo = async () => {
+    if (!logoEditTeam) return;
+    const cleaned = logoEditUrl.trim();
+    if (!/^https?:\/\/.+/i.test(cleaned)) {
+      Alert.alert('Invalid URL', 'Please enter a valid image URL starting with http:// or https://');
+      return;
+    }
+    setIsSavingLogo(true);
+    try {
+      await mobileApi.saveCustomTeamLogo(logoEditTeam, cleaned);
+      const targetLower = logoEditTeam.trim().toLowerCase();
+      setGames((prev) =>
+        prev.map((g) => ({
+          ...g,
+          homeTeamLogo: g.homeTeam.trim().toLowerCase() === targetLower ? cleaned : g.homeTeamLogo,
+          awayTeamLogo: g.awayTeam.trim().toLowerCase() === targetLower ? cleaned : g.awayTeamLogo
+        }))
+      );
+      setLogoEditTeam(null);
+      setLogoEditUrl('');
+    } catch (err: any) {
+      Alert.alert('Save Failed', err?.message || 'Could not save team logo URL.');
+    } finally {
+      setIsSavingLogo(false);
+    }
+  };
 
   const isPlayerOpen = Boolean(selectedGame || directChannel);
 
@@ -723,7 +767,14 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
                     </View>
 
                     <View style={styles.teamRow}>
-                      <TeamLogoBadge uri={item.homeTeamLogo} teamName={item.homeTeam} />
+                      <TeamLogoBadge
+                        uri={item.homeTeamLogo}
+                        teamName={item.homeTeam}
+                        onPressMissingLogo={(team) => {
+                          setLogoEditTeam(team);
+                          setLogoEditUrl('');
+                        }}
+                      />
                       <Text style={styles.teamName} numberOfLines={1}>
                         {item.homeTeam}
                       </Text>
@@ -732,7 +783,14 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
                       ) : null}
                     </View>
                     <View style={styles.teamRow}>
-                      <TeamLogoBadge uri={item.awayTeamLogo} teamName={item.awayTeam} />
+                      <TeamLogoBadge
+                        uri={item.awayTeamLogo}
+                        teamName={item.awayTeam}
+                        onPressMissingLogo={(team) => {
+                          setLogoEditTeam(team);
+                          setLogoEditUrl('');
+                        }}
+                      />
                       <Text style={styles.teamName} numberOfLines={1}>
                         {item.awayTeam}
                       </Text>
@@ -950,6 +1008,74 @@ export const LiveTvScreen: React.FC<LiveTvScreenProps> = ({
                 <Ionicons name="log-out-outline" size={18} color={THEME.colors.error} />
                 <Text style={styles.logoutText}>Logout / Switch Account</Text>
               </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Manual Team Logo URL Modal */}
+      <Modal
+        visible={Boolean(logoEditTeam)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSavingLogo) setLogoEditTeam(null);
+        }}
+      >
+        <Pressable
+          style={styles.logoModalBackdrop}
+          onPress={() => {
+            if (!isSavingLogo) setLogoEditTeam(null);
+          }}
+        >
+          <Pressable style={styles.logoModalCard} onPress={() => {}}>
+            <Text style={styles.logoModalTitle}>ADD TEAM LOGO URL</Text>
+            <Text style={styles.logoModalTeam} numberOfLines={1}>
+              {logoEditTeam}
+            </Text>
+
+            {/^https?:\/\/.+/i.test(logoEditUrl.trim()) ? (
+              <View style={styles.logoPreviewBox}>
+                <Image
+                  source={{ uri: logoEditUrl.trim() }}
+                  style={styles.logoPreviewImg}
+                />
+              </View>
+            ) : null}
+
+            <TextInput
+              style={styles.input}
+              value={logoEditUrl}
+              onChangeText={setLogoEditUrl}
+              placeholder="https://example.com/team-logo.png"
+              placeholderTextColor={THEME.colors.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              editable={!isSavingLogo}
+              autoFocus
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <StudioButton
+                  label="Cancel"
+                  variant="secondary"
+                  compact
+                  disabled={isSavingLogo}
+                  onPress={() => setLogoEditTeam(null)}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <StudioButton
+                  label="Save Logo"
+                  icon="checkmark-outline"
+                  variant="primary"
+                  compact
+                  loading={isSavingLogo}
+                  onPress={handleSaveCustomLogo}
+                />
+              </View>
             </View>
           </Pressable>
         </Pressable>
@@ -1449,5 +1575,50 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: THEME.colors.error
+  },
+  logoModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24
+  },
+  logoModalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: THEME.colors.surfaceContainer,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: THEME.colors.outlineVariant,
+    padding: 18,
+    gap: 12
+  },
+  logoModalTitle: {
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 1,
+    color: THEME.colors.textMuted
+  },
+  logoModalTeam: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: THEME.colors.textPrimary
+  },
+  logoPreviewBox: {
+    alignSelf: 'center',
+    width: 64,
+    height: 64,
+    borderRadius: 14,
+    backgroundColor: THEME.colors.surfaceLow,
+    borderWidth: 1,
+    borderColor: THEME.colors.outlineVariant,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 8
+  },
+  logoPreviewImg: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'contain'
   }
 });

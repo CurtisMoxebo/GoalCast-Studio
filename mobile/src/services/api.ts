@@ -1024,6 +1024,22 @@ export class MobileApiService {
     this.notifyMediaAssetsChanged();
     return data;
   }
+
+  async saveCustomTeamLogo(
+    teamName: string,
+    logoUrl: string
+  ): Promise<{ success: boolean; teamName: string; logoUrl: string }> {
+    const res = await fetch(`${this.baseUrl}/api/media/team-logo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ teamName: teamName.trim(), logoUrl: logoUrl.trim() })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Failed to save custom team logo');
+    }
+    return data;
+  }
 }
 
 export const mobileApi = new MobileApiService();
