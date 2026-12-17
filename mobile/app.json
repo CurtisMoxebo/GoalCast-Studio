@@ -77,7 +77,13 @@
       ],
       "expo-asset",
       "expo-font",
-      "expo-video",
+      [
+        "expo-video",
+        {
+          "supportsPictureInPicture": true,
+          "supportsBackgroundPlayback": true
+        }
+      ],
       "expo-web-browser",
       "expo-notifications",
       "@react-native-google-signin/google-signin",

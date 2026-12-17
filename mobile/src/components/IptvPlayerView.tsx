@@ -107,6 +107,7 @@ const LiveVideoPlayer: React.FC<{
 
   const player = useVideoPlayer(source, (p) => {
     p.keepScreenOnWhilePlaying = true;
+    p.staysActiveInBackground = true;
     p.timeUpdateEventInterval = 1;
     p.play();
   });
@@ -247,6 +248,8 @@ const LiveVideoPlayer: React.FC<{
         style={styles.videoView}
         nativeControls={true}
         contentFit="contain"
+        allowsPictureInPicture={true}
+        startsPictureInPictureAutomatically={true}
         surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
         onFullscreenEnter={() => {
           ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
