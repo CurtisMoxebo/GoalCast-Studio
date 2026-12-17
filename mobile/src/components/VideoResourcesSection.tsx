@@ -8,10 +8,12 @@ import {
   Pressable,
   StyleSheet,
   ActivityIndicator,
-  Alert
+  Alert,
+  Platform
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { THEME } from '../constants/theme';
 import { GlassCard, StudioButton, MONO_FONT } from './ui/FloodlightUI';
 import { mobileApi } from '../services/api';
@@ -32,12 +34,60 @@ function defaultLabelFromFilename(filename: string): string {
     .trim();
 }
 
+const ResourceVideoPreviewPlayer: React.FC<{ streamUrl: string }> = ({ streamUrl }) => {
+  const player = useVideoPlayer(streamUrl, (p) => {
+    p.loop = true;
+    p.play();
+  });
+
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch {}
+    };
+  }, [player]);
+
+  return (
+    <View style={styles.videoPreviewFrame}>
+      <VideoView
+        player={player}
+        style={styles.videoPreviewView}
+        nativeControls={true}
+        contentFit="cover"
+        surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
+      />
+    </View>
+  );
+};
+
+const ResourceAudioPreviewPlayer: React.FC<{ streamUrl: string }> = ({ streamUrl }) => {
+  const player = useVideoPlayer(streamUrl, (p) => {
+    p.loop = true;
+    p.play();
+  });
+
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch {}
+    };
+  }, [player]);
+
+  return null;
+};
+
 export const VideoResourcesSection: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ResourceTab>('video');
   const [videos, setVideos] = useState<MediaAsset[]>([]);
   const [audios, setAudios] = useState<MediaAsset[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+
+  // Preview state
+  const [previewVideoAsset, setPreviewVideoAsset] = useState<MediaAsset | null>(null);
+  const [playingAudioFilename, setPlayingAudioFilename] = useState<string | null>(null);
 
   // Add resource modal (after picking file, user can customize name before upload)
   const [pendingUpload, setPendingUpload] = useState<{
@@ -203,7 +253,10 @@ export const VideoResourcesSection: React.FC = () => {
       <View style={styles.tabRow}>
         <TouchableOpacity
           style={[styles.tabBtn, activeTab === 'video' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('video')}
+          onPress={() => {
+            setPlayingAudioFilename(null);
+            setActiveTab('video');
+          }}
           activeOpacity={0.8}
         >
           <Ionicons
@@ -245,24 +298,56 @@ export const VideoResourcesSection: React.FC = () => {
         <View style={styles.list}>
           {list.map((asset) => {
             const sizeLabel = formatBytes(asset.sizeBytes);
+            const isPlayingAudio =
+              activeTab === 'audio' && playingAudioFilename === asset.filename;
+            const handlePreview = () => {
+              if (activeTab === 'video') {
+                setPlayingAudioFilename(null);
+                setPreviewVideoAsset(asset);
+              } else {
+                setPlayingAudioFilename((prev) =>
+                  prev === asset.filename ? null : asset.filename
+                );
+              }
+            };
             return (
-              <View key={asset.filename} style={styles.resourceRow}>
-                <View style={styles.resourceIconBox}>
+              <View
+                key={asset.filename}
+                style={[styles.resourceRow, isPlayingAudio && styles.resourceRowPlaying]}
+              >
+                <TouchableOpacity
+                  style={styles.resourceMainTouch}
+                  onPress={handlePreview}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.resourceIconBox}>
+                    <Ionicons
+                      name={activeTab === 'video' ? 'film-outline' : 'musical-note-outline'}
+                      size={18}
+                      color={THEME.colors.primary}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.resourceName} numberOfLines={1}>
+                      {asset.name}
+                    </Text>
+                    <Text style={styles.resourceMeta} numberOfLines={1}>
+                      {isPlayingAudio ? 'Playing preview...' : asset.filename}
+                      {!isPlayingAudio && sizeLabel ? ` · ${sizeLabel}` : ''}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.actionBtn, isPlayingAudio && styles.actionBtnActive]}
+                  onPress={handlePreview}
+                  activeOpacity={0.75}
+                >
                   <Ionicons
-                    name={activeTab === 'video' ? 'film-outline' : 'musical-note-outline'}
-                    size={18}
-                    color={THEME.colors.primary}
+                    name={isPlayingAudio ? 'stop' : 'play'}
+                    size={15}
+                    color={isPlayingAudio ? THEME.colors.onPrimary : THEME.colors.primary}
                   />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.resourceName} numberOfLines={1}>
-                    {asset.name}
-                  </Text>
-                  <Text style={styles.resourceMeta} numberOfLines={1}>
-                    {asset.filename}
-                    {sizeLabel ? ` · ${sizeLabel}` : ''}
-                  </Text>
-                </View>
+                </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.actionBtn}
                   onPress={() =>
@@ -274,7 +359,12 @@ export const VideoResourcesSection: React.FC = () => {
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.actionBtn}
-                  onPress={() => handleDelete(activeTab, asset)}
+                  onPress={() => {
+                    if (playingAudioFilename === asset.filename) {
+                      setPlayingAudioFilename(null);
+                    }
+                    handleDelete(activeTab, asset);
+                  }}
                   activeOpacity={0.75}
                 >
                   <Ionicons name="trash-outline" size={16} color={THEME.colors.error} />
@@ -292,6 +382,47 @@ export const VideoResourcesSection: React.FC = () => {
         compact
         onPress={handlePickNewResource}
       />
+
+      {/* Inline Headless Audio Preview Player */}
+      {playingAudioFilename ? (
+        <ResourceAudioPreviewPlayer
+          key={playingAudioFilename}
+          streamUrl={mobileApi.getMediaAssetUrl(playingAudioFilename)}
+        />
+      ) : null}
+
+      {/* Background Video Preview Modal */}
+      <Modal
+        visible={Boolean(previewVideoAsset)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewVideoAsset(null)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setPreviewVideoAsset(null)}
+        >
+          <Pressable style={styles.videoPreviewCard} onPress={() => {}}>
+            <View style={styles.videoPreviewHeader}>
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {previewVideoAsset?.name || 'VIDEO PREVIEW'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setPreviewVideoAsset(null)}
+                style={styles.actionBtn}
+              >
+                <Ionicons name="close" size={18} color={THEME.colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+            {previewVideoAsset ? (
+              <ResourceVideoPreviewPlayer
+                key={previewVideoAsset.filename}
+                streamUrl={mobileApi.getMediaAssetUrl(previewVideoAsset.filename)}
+              />
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Upload New Resource Name Modal */}
       <Modal
@@ -483,12 +614,53 @@ const styles = StyleSheet.create({
   resourceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     padding: 10,
     borderRadius: 12,
     backgroundColor: THEME.colors.surfaceLow,
     borderWidth: 1,
     borderColor: THEME.colors.outlineVariant
+  },
+  resourceRowPlaying: {
+    borderColor: THEME.colors.primary,
+    backgroundColor: 'rgba(243, 231, 0, 0.08)'
+  },
+  resourceMainTouch: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+  actionBtnActive: {
+    backgroundColor: THEME.colors.primary
+  },
+  videoPreviewCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: THEME.colors.surfaceContainer,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: THEME.colors.outlineVariant,
+    padding: 14,
+    gap: 12
+  },
+  videoPreviewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10
+  },
+  videoPreviewFrame: {
+    width: '100%',
+    aspectRatio: 9 / 16,
+    maxHeight: 460,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#000'
+  },
+  videoPreviewView: {
+    width: '100%',
+    height: '100%'
   },
   resourceIconBox: {
     width: 34,
