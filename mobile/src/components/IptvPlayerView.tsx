@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import { THEME } from '../constants/theme';
 import { MONO_FONT, GlassCard, StatusBadge } from './ui/FloodlightUI';
 import type { XtreamCredentials } from '../services/iptvCredentialsStore';
@@ -62,14 +63,28 @@ const LANG_TABS: Array<{ key: IptvLanguageGroup; label: string; flag: string }> 
   { key: 'OTHER', label: 'Other', flag: '🌐' }
 ];
 
+const MAX_CHANNEL_ATTEMPTS = 3;
+const INITIAL_CONNECT_TIMEOUT_MS = 12000;
+
 const LiveVideoPlayer: React.FC<{
   streamUrl: string;
   format: 'm3u8' | 'ts';
   fallbackExhausted: boolean;
+  attemptNumber?: number;
+  maxAttempts?: number;
   onStreamError: () => void;
   onRetry: () => void;
   onToggleFormat: () => void;
-}> = ({ streamUrl, format, fallbackExhausted, onStreamError, onRetry, onToggleFormat }) => {
+}> = ({
+  streamUrl,
+  format,
+  fallbackExhausted,
+  attemptNumber = 1,
+  maxAttempts = 1,
+  onStreamError,
+  onRetry,
+  onToggleFormat
+}) => {
   const [playerState, setPlayerState] = useState<'loading' | 'rebuffering' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [isAtLiveEdge, setIsAtLiveEdge] = useState<boolean>(true);
@@ -109,6 +124,22 @@ const LiveVideoPlayer: React.FC<{
   };
 
   useEffect(() => {
+    let connectTimeout: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (!hasPlayedRef.current) {
+        setErrorMsg('Stream timed out while connecting.');
+        setPlayerState('error');
+        setIsAtLiveEdge(false);
+        onErrorRef.current();
+      }
+    }, INITIAL_CONNECT_TIMEOUT_MS);
+
+    const clearConnectTimeout = () => {
+      if (connectTimeout) {
+        clearTimeout(connectTimeout);
+        connectTimeout = null;
+      }
+    };
+
     const clearReconnectTimer = () => {
       if (reconnectTimerRef.current) {
         clearTimeout(reconnectTimerRef.current);
@@ -133,6 +164,7 @@ const LiveVideoPlayer: React.FC<{
 
     const statusSub = player.addListener('statusChange', (ev: any) => {
       if (ev?.status === 'readyToPlay') {
+        clearConnectTimeout();
         clearReconnectTimer();
         hasPlayedRef.current = true;
         baselineLiveOffsetRef.current = null;
@@ -148,6 +180,7 @@ const LiveVideoPlayer: React.FC<{
       } else if (ev?.status === 'loading') {
         setPlayerState(hasPlayedRef.current ? 'rebuffering' : 'loading');
       } else if (ev?.status === 'error') {
+        clearConnectTimeout();
         setErrorMsg(ev?.error?.message || 'Unable to play this stream.');
         if (hasPlayedRef.current) {
           // Stream was already playing and hit a lag/signal drop — keep loading & auto-reconnect!
@@ -193,6 +226,7 @@ const LiveVideoPlayer: React.FC<{
     });
 
     return () => {
+      clearConnectTimeout();
       clearReconnectTimer();
       statusSub.remove();
       timeSub.remove();
@@ -202,6 +236,7 @@ const LiveVideoPlayer: React.FC<{
       } catch {
         // ignore native teardown races
       }
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
     };
   }, [player, source]);
 
@@ -213,6 +248,12 @@ const LiveVideoPlayer: React.FC<{
         nativeControls={true}
         contentFit="contain"
         surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
+        onFullscreenEnter={() => {
+          ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+        }}
+        onFullscreenExit={() => {
+          ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+        }}
       />
 
       {playerState === 'loading' || playerState === 'rebuffering' ? (
@@ -221,7 +262,9 @@ const LiveVideoPlayer: React.FC<{
           <Text style={styles.overlayText}>
             {playerState === 'rebuffering'
               ? 'Signal lagging — reconnecting...'
-              : `Connecting (${format.toUpperCase()})...`}
+              : maxAttempts > 1
+                ? `Connecting (${format.toUpperCase()} · Try ${attemptNumber}/${maxAttempts})...`
+                : `Connecting (${format.toUpperCase()})...`}
           </Text>
         </View>
       ) : null}
@@ -306,8 +349,23 @@ export const IptvPlayerView: React.FC<IptvPlayerViewProps> = ({
   const [streamFormat, setStreamFormat] = useState<'m3u8' | 'ts'>('ts');
   const [fallbackTried, setFallbackTried] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [channelAttempt, setChannelAttempt] = useState(1);
+  const [allChannelsExhausted, setAllChannelsExhausted] = useState(false);
+  const triedStreamIdsRef = useRef<Set<number>>(new Set());
   const [epgItems, setEpgItems] = useState<XtreamEpgItem[]>([]);
   const [isLoadingEpg, setIsLoadingEpg] = useState(false);
+
+  // Flat ordered list of all football match channels across FR -> EN -> ES -> Other for auto-failover
+  const orderedFootballChannels = useMemo(() => {
+    if (!game || !groupedChannels) return [];
+    const list: Array<{ lang: IptvLanguageGroup; stream: XtreamLiveStream }> = [];
+    for (const tab of LANG_TABS) {
+      for (const item of groupedChannels[tab.key] || []) {
+        list.push({ lang: tab.key, stream: item.stream });
+      }
+    }
+    return list;
+  }, [game, groupedChannels]);
   const [showEpg, setShowEpg] = useState(false);
   const [epgMounted, setEpgMounted] = useState(false);
   const epgAnim = useRef(new Animated.Value(0)).current;
@@ -386,6 +444,8 @@ export const IptvPlayerView: React.FC<IptvPlayerViewProps> = ({
     setStreamFormat('ts');
     setFallbackTried(false);
     setRetryNonce(0);
+    setChannelAttempt(1);
+    setAllChannelsExhausted(false);
     if (!selectedStream) {
       setEpgItems([]);
       return;
@@ -399,13 +459,56 @@ export const IptvPlayerView: React.FC<IptvPlayerViewProps> = ({
   }, [creds, selectedStream, streamFormat]);
 
   const handleStreamError = useCallback(() => {
+    // 1. Within the current attempt, try TS first then fall back to HLS (.m3u8)
     if (streamFormat === 'ts' && !fallbackTried) {
       setFallbackTried(true);
       setStreamFormat('m3u8');
-    } else {
-      setFallbackTried(true);
+      return;
     }
-  }, [streamFormat, fallbackTried]);
+
+    // 2. Football TV auto-retry & auto-failover (3 total tries per channel, then next channel / next language)
+    if (game && orderedFootballChannels.length > 0 && selectedStream) {
+      if (channelAttempt < MAX_CHANNEL_ATTEMPTS) {
+        setChannelAttempt((prev) => prev + 1);
+        setStreamFormat('ts');
+        setFallbackTried(false);
+        setRetryNonce((n) => n + 1);
+        return;
+      }
+
+      // All 3 attempts failed on this channel — mark it tried and advance to the next untried channel
+      triedStreamIdsRef.current.add(selectedStream.stream_id);
+
+      const currentIdx = orderedFootballChannels.findIndex(
+        (c) => c.stream.stream_id === selectedStream.stream_id
+      );
+      const total = orderedFootballChannels.length;
+      let nextCandidate: { lang: IptvLanguageGroup; stream: XtreamLiveStream } | null = null;
+
+      for (let offset = 1; offset <= total; offset++) {
+        const idx = ((currentIdx >= 0 ? currentIdx : 0) + offset) % total;
+        const cand = orderedFootballChannels[idx];
+        if (!triedStreamIdsRef.current.has(cand.stream.stream_id)) {
+          nextCandidate = cand;
+          break;
+        }
+      }
+
+      if (nextCandidate) {
+        setSelectedLang(nextCandidate.lang);
+        setSelectedStream(nextCandidate.stream);
+        return;
+      }
+
+      // Every available channel across all languages has been tried 3 times
+      setAllChannelsExhausted(true);
+      setFallbackTried(true);
+      return;
+    }
+
+    // 3. Direct Live TV channel (non-football): mark fallback exhausted
+    setFallbackTried(true);
+  }, [streamFormat, fallbackTried, game, orderedFootballChannels, selectedStream, channelAttempt]);
 
   const handleRefreshAll = () => {
     onRefreshChannels();
@@ -427,12 +530,21 @@ export const IptvPlayerView: React.FC<IptvPlayerViewProps> = ({
       <View style={styles.playerWrapper}>
         {streamUrl ? (
           <LiveVideoPlayer
-            key={`${selectedStream?.stream_id}_${streamFormat}_${retryNonce}`}
+            key={`${selectedStream?.stream_id}_${streamFormat}_${channelAttempt}_${retryNonce}`}
             streamUrl={streamUrl}
             format={streamFormat}
-            fallbackExhausted={fallbackTried && streamFormat === 'm3u8'}
+            fallbackExhausted={
+              game
+                ? allChannelsExhausted
+                : fallbackTried && streamFormat === 'm3u8'
+            }
+            attemptNumber={channelAttempt}
+            maxAttempts={game ? MAX_CHANNEL_ATTEMPTS : 1}
             onStreamError={handleStreamError}
             onRetry={() => {
+              triedStreamIdsRef.current.clear();
+              setAllChannelsExhausted(false);
+              setChannelAttempt(1);
               setFallbackTried(false);
               setStreamFormat('ts');
               setRetryNonce((n) => n + 1);
@@ -607,7 +719,12 @@ export const IptvPlayerView: React.FC<IptvPlayerViewProps> = ({
                     <TouchableOpacity
                       key={stream.stream_id}
                       style={[styles.channelRow, isSelected && styles.channelRowActive]}
-                      onPress={() => setSelectedStream(stream)}
+                      onPress={() => {
+                        triedStreamIdsRef.current.clear();
+                        setAllChannelsExhausted(false);
+                        setChannelAttempt(1);
+                        setSelectedStream(stream);
+                      }}
                       activeOpacity={0.8}
                     >
                       <View style={{ flex: 1 }}>
