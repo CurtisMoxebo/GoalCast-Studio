@@ -46,3 +46,7 @@ backend/bin/
 # Design mockups (local reference only)
 /mockups/
 /Mockups/
+
+# Generated native Expo prebuild folders
+/mobile/android/
+/mobile/ios/
