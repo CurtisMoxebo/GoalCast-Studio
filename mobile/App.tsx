@@ -108,6 +108,13 @@ const NAV_DOCK_ITEMS: NavDockItem<Tab>[] = [
 
 function MainApp() {
   const [currentTab, setCurrentTab] = useState<Tab>('GAMES');
+  const [visitedTabs, setVisitedTabs] = useState<Record<Tab, boolean>>({
+    GAMES: true,
+    HISTORY: false,
+    LIVE_TV: false,
+    POST: false,
+    SETTINGS: false
+  });
   const [isNavDockHidden, setIsNavDockHidden] = useState(false);
 
   React.useEffect(() => {
@@ -125,35 +132,44 @@ function MainApp() {
       <StatusBar style="light" />
       <AmbientBackdrop />
 
-      {/* Main Screen Content */}
+      {/* Main Screen Content (lazy-mount secondary tabs on first visit to keep startup instant) */}
       <View style={styles.content}>
         <View style={[styles.tabContent, currentTab !== 'GAMES' && styles.hiddenTab]}>
           <GamesScreen onFocusFlowChange={setIsNavDockHidden} />
         </View>
-        <View style={[styles.tabContent, currentTab !== 'HISTORY' && styles.hiddenTab]}>
-          <HistoryScreen onFocusFlowChange={setIsNavDockHidden} />
-        </View>
-        <View style={[styles.tabContent, currentTab !== 'LIVE_TV' && styles.hiddenTab]}>
-          <LiveTvScreen
-            isActive={currentTab === 'LIVE_TV'}
-            onFocusFlowChange={setIsNavDockHidden}
-          />
-        </View>
-        <View style={[styles.tabContent, currentTab !== 'POST' && styles.hiddenTab]}>
-          <PostScreen />
-        </View>
-        <View style={[styles.tabContent, currentTab !== 'SETTINGS' && styles.hiddenTab]}>
-          <SettingsScreen />
-        </View>
+        {visitedTabs.HISTORY ? (
+          <View style={[styles.tabContent, currentTab !== 'HISTORY' && styles.hiddenTab]}>
+            <HistoryScreen onFocusFlowChange={setIsNavDockHidden} />
+          </View>
+        ) : null}
+        {visitedTabs.LIVE_TV ? (
+          <View style={[styles.tabContent, currentTab !== 'LIVE_TV' && styles.hiddenTab]}>
+            <LiveTvScreen
+              isActive={currentTab === 'LIVE_TV'}
+              onFocusFlowChange={setIsNavDockHidden}
+            />
+          </View>
+        ) : null}
+        {visitedTabs.POST ? (
+          <View style={[styles.tabContent, currentTab !== 'POST' && styles.hiddenTab]}>
+            <PostScreen />
+          </View>
+        ) : null}
+        {visitedTabs.SETTINGS ? (
+          <View style={[styles.tabContent, currentTab !== 'SETTINGS' && styles.hiddenTab]}>
+            <SettingsScreen />
+          </View>
+        ) : null}
       </View>
 
-      {/* Floating Icon-Only 4-Tab Glass Bottom Dock */}
+      {/* Floating Icon-Only Glass Bottom Dock */}
       {!isNavDockHidden && (
         <FloatingNavDock
           items={NAV_DOCK_ITEMS}
           activeId={currentTab}
           onSelect={(tab) => {
             setIsNavDockHidden(false);
+            setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
             setCurrentTab(tab);
           }}
           bottomInset={insets.bottom}

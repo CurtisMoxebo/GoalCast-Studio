@@ -39,6 +39,9 @@ export const AppInitialLoadingScreen: React.FC<AppInitialLoadingScreenProps> = (
   const progressAnim = useRef(new Animated.Value(0)).current;
 
   const [stageIndex, setStageIndex] = useState(0);
+  const [isFadingOut, setIsFadingOut] = useState(false);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
   useEffect(() => {
     // Hide native splash once React component has mounted
@@ -111,13 +114,14 @@ export const AppInitialLoadingScreen: React.FC<AppInitialLoadingScreenProps> = (
 
     // 6. Complete and fade out
     const finishTimeout = setTimeout(() => {
+      setIsFadingOut(true);
       Animated.timing(fadeAnim, {
         toValue: 0,
-        duration: 450,
+        duration: 350,
         easing: Easing.out(Easing.ease),
         useNativeDriver: true
       }).start(() => {
-        onFinish();
+        onFinishRef.current();
       });
     }, minDurationMs);
 
@@ -127,7 +131,7 @@ export const AppInitialLoadingScreen: React.FC<AppInitialLoadingScreenProps> = (
       intervals.forEach(clearTimeout);
       clearTimeout(finishTimeout);
     };
-  }, [fadeAnim, scaleAnim, glowAnim, pulseAnim, progressAnim, minDurationMs, onFinish]);
+  }, [fadeAnim, scaleAnim, glowAnim, pulseAnim, progressAnim, minDurationMs]);
 
   const progressBarWidth = progressAnim.interpolate({
     inputRange: [0, 1],
@@ -135,7 +139,10 @@ export const AppInitialLoadingScreen: React.FC<AppInitialLoadingScreenProps> = (
   });
 
   return (
-    <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
+    <Animated.View
+      pointerEvents={isFadingOut ? 'none' : 'auto'}
+      style={[styles.container, { opacity: fadeAnim }]}
+    >
       <StatusBar style="light" />
 
       {/* Drifting Floodlight Ambient Orbs (Mockup 0) */}
